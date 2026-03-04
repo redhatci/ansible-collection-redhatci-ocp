@@ -3,7 +3,7 @@
 %global forgeurl https://github.com/%{org}/%{repo}
 
 Name:           %{repo}
-Version:        7.0.EPOCH
+Version:        8.0.EPOCH
 Release:        VERS%{?dist}
 Summary:        Red Hat OCP CI Collection for Ansible
 
@@ -55,6 +55,9 @@ find -type f ! -executable -name '*.py' -print -exec sed -i -e '1{\@^#!.*@d}' '{
 
 
 %changelog
+* Tue Dec 15 2026 Tony Garcia <tonyg@redhat.com> - 8.0.EPOCH-VERS
+- Remove setup_minio role; replaced by the consolidated s3_setup role
+
 * Thu Dec 10 2026 Rajesh Chiluveru <rchiluve@redhat.com> - 7.0.EPOCH-VERS
 - image_based_upgrade: drive the Lifecycle Agent directly and trim the role
   variables
