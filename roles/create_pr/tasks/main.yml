@@ -109,8 +109,18 @@
 
 - name: "Delete the one time use key from Github"
   ansible.builtin.command: "{{ gh_tool_path }} api -X DELETE user/keys/{{ key_id }}"
-  ignore_errors: true
+  register: _cp_gh_key_delete
+  failed_when: false
   changed_when: true
+
+- name: "Warn when the one time use key could not be deleted from Github"
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: could not delete the one time use GitHub key {{ key_id }}
+      (rc: {{ _cp_gh_key_delete.rc | default('unknown') }}).
+      Remove it manually.
+  when:
+    - _cp_gh_key_delete.rc | default(0) | int != 0
 
 - name: "GH logout"
   ansible.builtin.command: "{{ gh_tool_path }} auth logout --hostname github.com"
