@@ -46,7 +46,7 @@
   ansible.builtin.command: >
     /usr/sbin/restorecon -Rv "{{ si_cache_dir }}/{{ rhcos_live_iso_name }}"
   register: _si_restorecon
-  changed_when: _si_restorecon.stdout | length > 0
+  changed_when: "'Relabeled' in _si_restorecon.stdout"
   become: true
   tags: rhcos_live
 ...
