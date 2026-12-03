@@ -3,7 +3,7 @@
 %global forgeurl https://github.com/%{org}/%{repo}
 
 Name:           %{repo}
-Version:        6.11.EPOCH
+Version:        6.12.EPOCH
 Release:        VERS%{?dist}
 Summary:        Red Hat OCP CI Collection for Ansible
 
@@ -55,6 +55,9 @@ find -type f ! -executable -name '*.py' -print -exec sed -i -e '1{\@^#!.*@d}' '{
 
 
 %changelog
+* Thu Dec 3 2026 Rajesh Chiluveru <rchiluve@redhat.com> - 6.12.EPOCH-VERS
+- Add image_based_upgrade role for IBU of a ZTP-deployed SNO
+
 * Tue Nov 24 2026 Frederic Lepied <flepied@redhat.com> - 6.11.EPOCH-VERS
 - eco_gotests: add eco_gotests_image_version and honor local path builds
 

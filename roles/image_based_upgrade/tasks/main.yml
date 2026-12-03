@@ -1,0 +1,146 @@
+---
+- name: Fail when the SNO kubeconfig is not provided
+  ansible.builtin.assert:
+    that:
+      - ibu_sno_kubeconfig | length > 0
+    fail_msg: "Required variable missing: ibu_sno_kubeconfig."
+
+- name: Fail when the upgrade inputs are not provided
+  when: not (ibu_rollback_only | bool)
+  ansible.builtin.assert:
+    that:
+      - ibu_hub_kubeconfig | length > 0
+      - ibu_site | length > 0
+      - ibu_target_version | length > 0
+    fail_msg: >-
+      Required variables are missing: provide ibu_hub_kubeconfig, ibu_site and
+      ibu_target_version (or set ibu_rollback_only to run only a rollback).
+
+- name: Check the hub kubeconfig exists
+  when: not (ibu_rollback_only | bool)
+  ansible.builtin.stat:
+    path: "{{ ibu_hub_kubeconfig }}"
+  register: _ibu_hub_kubeconfig_stat
+
+- name: Check the SNO kubeconfig exists
+  ansible.builtin.stat:
+    path: "{{ ibu_sno_kubeconfig }}"
+  register: _ibu_sno_kubeconfig_stat
+
+- name: Fail when a kubeconfig is missing
+  ansible.builtin.assert:
+    that:
+      - _ibu_sno_kubeconfig_stat.stat.exists
+      - (ibu_rollback_only | bool) or (_ibu_hub_kubeconfig_stat.stat.exists | default(false))
+    fail_msg: >-
+      Kubeconfig not found: hub={{ ibu_hub_kubeconfig }}
+      sno={{ ibu_sno_kubeconfig }}
+
+- name: Fail when the GitOps site manifest is not configured
+  when:
+    - not (ibu_rollback_only | bool)
+    - ibu_gitops_update_labels | bool
+  ansible.builtin.assert:
+    that:
+      - ibu_gitops_repo | length > 0
+      - ibu_gitops_branch | length > 0
+      - ibu_gitops_site_file | length > 0
+    fail_msg: >-
+      ibu_gitops_repo, ibu_gitops_branch and ibu_gitops_site_file are required
+      when ibu_gitops_update_labels is true.
+
+- name: Roll back the Image-Based Upgrade
+  ansible.builtin.include_tasks: rollback_ibu.yml
+  when: ibu_rollback_only | bool
+
+- name: Capture the starting OCP version before the upgrade
+  when: not (ibu_rollback_only | bool)
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ ibu_sno_kubeconfig }}"
+    api_version: config.openshift.io/v1
+    kind: ClusterVersion
+    name: version
+  register: _ibu_cv_pre_upgrade
+  failed_when: false
+
+- name: Set the starting OCP version fact
+  when: not (ibu_rollback_only | bool)
+  ansible.builtin.set_fact:
+    ibu_ocp_version_pre_upgrade: >-
+      {{ _ibu_cv_pre_upgrade.resources[0].status.desired.version | default('N/A')
+         if (_ibu_cv_pre_upgrade.resources | default([]) | length > 0
+             and _ibu_cv_pre_upgrade.resources[0].status is defined
+             and _ibu_cv_pre_upgrade.resources[0].status.desired is defined)
+         else 'N/A' }}
+
+- name: Perform the Image-Based Upgrade
+  when: not (ibu_rollback_only | bool)
+  environment:
+    # Bind tasks that do not take an explicit kubeconfig (olm_operator) to the SNO.
+    KUBECONFIG: "{{ ibu_sno_kubeconfig }}"
+  block:
+    - name: Check and install the operators
+      ansible.builtin.include_tasks: operators.yml
+
+    - name: Check and configure OADP backups
+      ansible.builtin.include_tasks: oadp.yml
+
+    - name: Resolve the seed image registry
+      ansible.builtin.include_tasks: seed_registry.yml
+
+    - name: Trust the registry on the SNO
+      ansible.builtin.include_tasks: insecure_registry.yml
+      when: >-
+        ibu_configure_insecure_registry | bool
+        and (ibu_seed_registry | length == 0 or ibu_seed_registry_insecure | bool)
+
+    - name: Create the LCA pull Secret
+      ansible.builtin.include_tasks: lca_pull_secret.yml
+      when: ibu_configure_lca_secret | bool
+
+    - name: Enable the IBU policies on the site
+      ansible.builtin.include_tasks: update_site_labels.yml
+      vars:
+        ibu_site_labels:
+          - label: configuration-version
+            value: "{{ ibu_target_version }}"
+          - label: ibu
+            value: "true"
+      when: ibu_gitops_update_labels | bool
+
+    - name: Run the Preparation CGU
+      ansible.builtin.include_tasks: run_cgu.yml
+      vars:
+        ibu_cgu_stage: Preparation
+        ibu_cgu_template: "{{ role_path }}/templates/cgu_prep.yaml.j2"
+        ibu_cgu_policy: "{{ ibu_policy_prefix }}-prep-policy"
+        ibu_cgu_wait_evaluated: true
+
+    - name: Run the Upgrade CGU
+      ansible.builtin.include_tasks: run_cgu.yml
+      vars:
+        ibu_cgu_stage: Upgrade
+        ibu_cgu_template: "{{ role_path }}/templates/cgu_upgrade.yaml.j2"
+        ibu_cgu_policy: "{{ ibu_policy_prefix }}-upgrade-policy"
+
+    - name: Collect the IBU timing
+      ansible.builtin.include_tasks: timing.yml
+      when: ibu_collect_timing | bool
+
+    - name: Run the Rollback CGU
+      ansible.builtin.include_tasks: run_cgu.yml
+      vars:
+        ibu_cgu_stage: Rollback
+        ibu_cgu_template: "{{ role_path }}/templates/cgu_rollback.yaml.j2"
+        ibu_cgu_policy: "{{ ibu_policy_prefix }}-rollback-policy"
+      when: ibu_run_rollback | bool
+
+  always:
+    - name: Disable the IBU policies on the site
+      ansible.builtin.include_tasks: update_site_labels.yml
+      vars:
+        ibu_site_labels:
+          - label: ibu
+            value: "false"
+      when: ibu_gitops_update_labels | bool
+...

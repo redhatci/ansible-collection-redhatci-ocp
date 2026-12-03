@@ -1,0 +1,121 @@
+---
+# Rollback-only: drive LCA directly. This does not need a TALM rollback policy.
+- name: Get the ImageBasedUpgrade CR
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ ibu_sno_kubeconfig }}"
+    api_version: lca.openshift.io/v1
+    kind: ImageBasedUpgrade
+    name: upgrade
+  register: _ibu_cr
+  failed_when: false
+
+- name: Fail unless the ImageBasedUpgrade can be rolled back
+  ansible.builtin.assert:
+    that:
+      - >-
+        _ibu_cr.resources | default([]) | length > 0
+        and 'Rollback' in (_ibu_cr.resources[0].status.validNextStages | default([]))
+    fail_msg: >-
+      ImageBasedUpgrade/upgrade cannot be rolled back now
+      (stage={{ (_ibu_cr.resources | default([]) | first | default({})).spec.stage | default('absent') }},
+      validNextStages={{ (_ibu_cr.resources | default([]) | first | default({})).status.validNextStages | default([]) }}).
+
+- name: Patch the ImageBasedUpgrade to Rollback
+  kubernetes.core.k8s:
+    kubeconfig: "{{ ibu_sno_kubeconfig }}"
+    state: patched
+    merge_type: merge
+    definition:
+      apiVersion: lca.openshift.io/v1
+      kind: ImageBasedUpgrade
+      metadata:
+        name: upgrade
+      spec:
+        stage: Rollback
+
+# The SNO API is down while the node reboots into the previous stateroot, so
+# keep the task non-failing and poll.
+- name: Wait for the rollback to complete
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ ibu_sno_kubeconfig }}"
+    api_version: lca.openshift.io/v1
+    kind: ImageBasedUpgrade
+    name: upgrade
+  register: _ibu_cr
+  until: >-
+    (_ibu_cr.resources | default([]) | length > 0
+     and (_ibu_cr.resources[0].status.conditions | default([])
+          | selectattr('type', 'equalto', 'RollbackCompleted')
+          | selectattr('status', 'equalto', 'True') | list | length > 0))
+    or (_ibu_cr.resources | default([]) | length > 0
+        and (_ibu_cr.resources[0].status.conditions | default([])
+             | selectattr('type', 'equalto', 'RollbackInProgress')
+             | selectattr('status', 'equalto', 'False')
+             | selectattr('reason', 'equalto', 'Failed') | list | length > 0))
+  retries: "{{ ibu_rollback_retries }}"
+  delay: "{{ ibu_rollback_delay }}"
+  failed_when: false
+
+- name: Fail when the rollback did not complete
+  ansible.builtin.assert:
+    that:
+      - >-
+        _ibu_cr.resources | default([]) | length > 0
+        and (_ibu_cr.resources[0].status.conditions | default([])
+             | selectattr('type', 'equalto', 'RollbackCompleted')
+             | selectattr('status', 'equalto', 'True') | list | length > 0)
+    fail_msg: >-
+      IBU rollback did not complete. Conditions:
+      {{ _ibu_cr.resources[0].status.conditions | default('unavailable')
+         if _ibu_cr.resources | default([]) | length > 0 else 'unavailable' }}
+
+- name: Move the ImageBasedUpgrade to Idle after rollback
+  when: ibu_rollback_set_idle | bool
+  block:
+    - name: Patch the ImageBasedUpgrade back to Idle
+      kubernetes.core.k8s:
+        kubeconfig: "{{ ibu_sno_kubeconfig }}"
+        state: patched
+        merge_type: merge
+        definition:
+          apiVersion: lca.openshift.io/v1
+          kind: ImageBasedUpgrade
+          metadata:
+            name: upgrade
+          spec:
+            stage: Idle
+
+    - name: Wait for the ImageBasedUpgrade to become Idle
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ ibu_sno_kubeconfig }}"
+        api_version: lca.openshift.io/v1
+        kind: ImageBasedUpgrade
+        name: upgrade
+      register: _ibu_cr
+      until: >-
+        _ibu_cr.resources | default([]) | length > 0
+        and (_ibu_cr.resources[0].status.conditions | default([])
+             | selectattr('type', 'equalto', 'Idle')
+             | selectattr('status', 'equalto', 'True') | list | length > 0)
+      retries: 20
+      delay: 30
+      failed_when: false
+
+    - name: Fail when the ImageBasedUpgrade did not become Idle
+      ansible.builtin.assert:
+        that:
+          - >-
+            _ibu_cr.resources | default([]) | length > 0
+            and (_ibu_cr.resources[0].status.conditions | default([])
+                 | selectattr('type', 'equalto', 'Idle')
+                 | selectattr('status', 'equalto', 'True') | list | length > 0)
+        fail_msg: "IBU rollback completed but the stage did not return to Idle."
+
+- name: Leave the ImageBasedUpgrade at Rollback for troubleshooting
+  when: not (ibu_rollback_set_idle | bool)
+  ansible.builtin.debug:
+    msg: >-
+      IBU rollback completed. ImageBasedUpgrade is left at stage Rollback so
+      troubleshooting resources are kept; set ibu_rollback_set_idle=true to
+      move it to Idle.
+...
