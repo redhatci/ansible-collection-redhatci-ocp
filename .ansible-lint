@@ -25,5 +25,4 @@ skip_list:
 
 warn_list:
   - ignore-errors
-  - no-changed-when
 ...
