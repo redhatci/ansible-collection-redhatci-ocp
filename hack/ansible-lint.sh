@@ -68,5 +68,7 @@ $BIN \
     --force-color \
     --parseable \
     $EXTRA_ARGS
+rc=$?
 
 cd "$CWD"
+exit $rc
