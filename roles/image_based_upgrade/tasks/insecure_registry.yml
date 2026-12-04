@@ -1,0 +1,115 @@
+---
+# Add the seed image registry to the SNO insecureRegistries so LCA can pull the
+# seed image. MCO applies this in place (no reboot on OCP 4.14+).
+
+- name: Get the SNO image configuration
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ ibu_sno_kubeconfig }}"
+    api_version: config.openshift.io/v1
+    kind: Image
+    name: cluster
+  register: _ibu_image_config
+
+- name: Set the current insecure registries
+  ansible.builtin.set_fact:
+    ibu_insecure_registries: >-
+      {{ _ibu_image_config.resources | default([]) | first | default({})
+         | json_query('spec.registrySources.insecureRegistries') | default([], true) }}
+
+- name: Add the seed image registry to insecureRegistries
+  when: ibu_seed_image_registry not in ibu_insecure_registries
+  block:
+    - name: Get the master MachineConfigPool
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ ibu_sno_kubeconfig }}"
+        api_version: machineconfiguration.openshift.io/v1
+        kind: MachineConfigPool
+        name: master
+      register: _ibu_mcp
+
+    - name: Record the current rendered MachineConfig
+      ansible.builtin.set_fact:
+        ibu_rendered_mc: "{{ _ibu_mcp.resources[0].spec.configuration.name }}"
+
+    - name: Patch the SNO image configuration
+      kubernetes.core.k8s:
+        kubeconfig: "{{ ibu_sno_kubeconfig }}"
+        state: patched
+        merge_type: merge
+        definition:
+          apiVersion: config.openshift.io/v1
+          kind: Image
+          metadata:
+            name: cluster
+          spec:
+            registrySources:
+              insecureRegistries: "{{ ibu_insecure_registries + [ibu_seed_image_registry] }}"
+
+    - name: Wait for the new MachineConfig to be rendered
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ ibu_sno_kubeconfig }}"
+        api_version: machineconfiguration.openshift.io/v1
+        kind: MachineConfigPool
+        name: master
+      register: _ibu_mcp
+      until: >-
+        _ibu_mcp.resources[0].spec.configuration.name != ibu_rendered_mc
+        or (_ibu_mcp.resources[0].status.conditions | default([])
+            | selectattr('type', 'equalto', 'RenderDegraded')
+            | selectattr('status', 'equalto', 'True') | list | length > 0)
+      failed_when: >-
+        _ibu_mcp.resources[0].status.conditions | default([])
+        | selectattr('type', 'equalto', 'RenderDegraded')
+        | selectattr('status', 'equalto', 'True') | list | length > 0
+      retries: 20
+      delay: 15
+
+    - name: Get the rendered MachineConfig
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ ibu_sno_kubeconfig }}"
+        api_version: machineconfiguration.openshift.io/v1
+        kind: MachineConfig
+        name: "{{ _ibu_mcp.resources[0].spec.configuration.name }}"
+      register: _ibu_rendered_mc
+
+    - name: Verify the rendered registries include the seed registry
+      vars:
+        _ibu_registries_source: >-
+          {{ _ibu_rendered_mc.resources[0].spec.config.storage.files | default([])
+             | selectattr('path', 'equalto', '/etc/containers/registries.conf')
+             | map(attribute='contents.source') | first | default('') }}
+        _ibu_registries_conf: >-
+          {{ (_ibu_registries_source | regex_replace('^data:[^,]*,', '') | b64decode)
+             if ';base64,' in _ibu_registries_source else _ibu_registries_source }}
+      ansible.builtin.assert:
+        that:
+          - >-
+            ibu_seed_image_registry in _ibu_registries_conf
+            or (ibu_seed_image_registry | regex_replace(':[0-9]+$', '')) in _ibu_registries_conf
+        fail_msg: >-
+          The rendered MachineConfig does not contain {{ ibu_seed_image_registry }}
+          in /etc/containers/registries.conf; refusing to continue.
+
+- name: Wait for the MachineConfigPool to be ready
+  when: ibu_wait_mcp | bool
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ ibu_sno_kubeconfig }}"
+    api_version: machineconfiguration.openshift.io/v1
+    kind: MachineConfigPool
+    name: master
+  register: _ibu_mcp
+  until: >-
+    (_ibu_mcp.resources[0].status.configuration.name == _ibu_mcp.resources[0].spec.configuration.name
+     and (_ibu_mcp.resources[0].status.conditions | default([])
+          | selectattr('type', 'equalto', 'Updated')
+          | map(attribute='status') | first | default('False') == 'True'))
+    or (_ibu_mcp.resources[0].status.conditions | default([])
+        | selectattr('type', 'equalto', 'RenderDegraded')
+        | selectattr('status', 'equalto', 'True') | list | length > 0)
+  failed_when: >-
+    _ibu_mcp.resources[0].status.conditions | default([])
+    | selectattr('type', 'equalto', 'RenderDegraded')
+    | selectattr('status', 'equalto', 'True') | list | length > 0
+  retries: "{{ ibu_mcp_retries }}"
+  delay: "{{ ibu_mcp_delay }}"
+...

@@ -1,0 +1,53 @@
+---
+# Common ClusterGroupUpgrade flow. The caller passes the stage name, the CGU
+# template and the policy name to wait on. The Preparation stage first waits
+# for its policy to be evaluated when ibu_cgu_wait_evaluated is true.
+
+- name: Wait for the policy to be evaluated ({{ ibu_cgu_stage }})
+  when: ibu_cgu_wait_evaluated | default(false) | bool
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ ibu_hub_kubeconfig }}"
+    api_version: policy.open-cluster-management.io/v1
+    kind: Policy
+    namespace: "{{ ibu_site_policy_namespace }}"
+  register: _ibu_policies
+  retries: "{{ ibu_policy_retries }}"
+  delay: "{{ ibu_policy_delay }}"
+  until: >-
+    _ibu_policies.resources | default([])
+    | selectattr('metadata.name', 'match', '^([^.]+[.])?' ~ (ibu_cgu_policy | regex_escape) ~ '$')
+    | selectattr('status.compliant', 'defined')
+    | list | length > 0
+
+- name: Delete any previous CGU ({{ ibu_cgu_stage }})
+  kubernetes.core.k8s:
+    kubeconfig: "{{ ibu_hub_kubeconfig }}"
+    state: absent
+    template:
+      path: "{{ ibu_cgu_template }}"
+    wait: true
+    wait_timeout: 300
+
+- name: Create the CGU ({{ ibu_cgu_stage }})
+  kubernetes.core.k8s:
+    kubeconfig: "{{ ibu_hub_kubeconfig }}"
+    state: present
+    template:
+      path: "{{ ibu_cgu_template }}"
+
+- name: Wait for the policy to become Compliant ({{ ibu_cgu_stage }})
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ ibu_hub_kubeconfig }}"
+    api_version: policy.open-cluster-management.io/v1
+    kind: Policy
+    namespace: "{{ ibu_site_policy_namespace }}"
+  register: _ibu_policies
+  retries: "{{ ibu_policy_retries }}"
+  delay: "{{ ibu_policy_delay }}"
+  until: >-
+    _ibu_policies.resources | default([])
+    | selectattr('metadata.name', 'match', '^([^.]+[.])?' ~ (ibu_cgu_policy | regex_escape) ~ '$')
+    | selectattr('status.compliant', 'defined')
+    | selectattr('status.compliant', 'equalto', 'Compliant')
+    | list | length > 0
+...

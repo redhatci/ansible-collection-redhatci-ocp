@@ -1,0 +1,33 @@
+apiVersion: oadp.openshift.io/v1alpha1
+kind: DataProtectionApplication
+metadata:
+  name: dpa-hub
+  namespace: "{{ ibu_oadp_namespace }}"
+spec:
+  configuration:
+    velero:
+      defaultPlugins:
+        - aws
+        - openshift
+      resourceTimeout: 10m
+    nodeAgent:
+      enable: true
+      uploaderType: kopia
+  backupLocations:
+    # The IBU oadpContent Backup/Restore references this location as "default".
+    - name: default
+      velero:
+        config:
+          profile: default
+          region: minio
+          s3Url: "{{ ibu_s3_url }}"
+          insecureSkipTLSVerify: "{{ ibu_backup_s3_insecure | bool | lower }}"
+          s3ForcePathStyle: "true"
+        provider: aws
+        default: true
+        credential:
+          key: cloud
+          name: cloud-credentials
+        objectStorage:
+          bucket: "{{ ibu_backup_bucket_name }}"
+          prefix: backups
