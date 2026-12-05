@@ -62,6 +62,11 @@
         baseuri: "{{ bmc_address }}"
         username: "{{ bmc_user }}"
         password: "{{ bmc_password }}"
+      register: vcd_cd_result
+      no_log: true
+      until: vcd_cd_result is succeeded
+      retries: 5
+      delay: 10
 
 - name: Eject Virtual Media
   ansible.builtin.include_tasks: eject.yml
@@ -87,3 +92,8 @@
     baseuri: "{{ bmc_address }}"
     username: "{{ bmc_user }}"
     password: "{{ bmc_password }}"
+  register: graceful_restart_result
+  no_log: true
+  until: graceful_restart_result is succeeded
+  retries: 5
+  delay: 10
