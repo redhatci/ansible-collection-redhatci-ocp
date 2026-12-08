@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ibu-catalogsources-cm
+  namespace: "{{ ibu_lca_namespace }}"
+  labels:
+    lca.openshift.io/target-ocp-version: "{{ ibu_seed_version }}"
+data:
+  "{{ ibu_catalogsource_name }}.yaml": |
+    apiVersion: operators.coreos.com/v1alpha1
+    kind: CatalogSource
+    metadata:
+      name: {{ ibu_catalogsource_name }}
+      namespace: {{ ibu_catalogsource_namespace }}
+    spec:
+      sourceType: {{ _ibu_catalogsource.resources[0].spec.sourceType | default('grpc') }}
+      displayName: {{ _ibu_catalogsource.resources[0].spec.displayName | default(ibu_catalogsource_name) }}
+      publisher: {{ _ibu_catalogsource.resources[0].spec.publisher | default('Red Hat Operators') }}
+      image: {{ _ibu_catalogsource.resources[0].spec.image }}

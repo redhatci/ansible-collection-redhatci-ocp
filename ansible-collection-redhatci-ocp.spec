@@ -3,7 +3,7 @@
 %global forgeurl https://github.com/%{org}/%{repo}
 
 Name:           %{repo}
-Version:        6.12.EPOCH
+Version:        7.0.EPOCH
 Release:        VERS%{?dist}
 Summary:        Red Hat OCP CI Collection for Ansible
 
@@ -55,6 +55,10 @@ find -type f ! -executable -name '*.py' -print -exec sed -i -e '1{\@^#!.*@d}' '{
 
 
 %changelog
+* Thu Dec 10 2026 Rajesh Chiluveru <rchiluve@redhat.com> - 7.0.EPOCH-VERS
+- image_based_upgrade: drive the Lifecycle Agent directly and trim the role
+  variables
+
 * Thu Dec 3 2026 Rajesh Chiluveru <rchiluve@redhat.com> - 6.12.EPOCH-VERS
 - Add image_based_upgrade role for IBU of a ZTP-deployed SNO
 

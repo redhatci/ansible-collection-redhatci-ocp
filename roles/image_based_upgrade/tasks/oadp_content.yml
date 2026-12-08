@@ -1,0 +1,10 @@
+---
+# Create the standard ACM klusterlet Backup/Restore ConfigMap referenced by
+# ImageBasedUpgrade.spec.oadpContent.
+- name: Create the ACM klusterlet oadpContent ConfigMap
+  kubernetes.core.k8s:
+    kubeconfig: "{{ ibu_sno_kubeconfig }}"
+    state: present
+    template:
+      path: "{{ role_path }}/templates/oadp_cm.yaml.j2"
+...

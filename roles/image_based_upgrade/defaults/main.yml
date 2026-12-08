@@ -1,46 +1,62 @@
 ---
 # image_based_upgrade role default variables
 #
-# The role mirrors the eco-validation IBU flow: it ensures OADP and the
-# Lifecycle Agent, prepares OADP from the hub NooBaa bucket, trusts the seed
-# image registry, drives the Prep, Upgrade and optional Rollback
-# ClusterGroupUpgrades, and writes an IBU timing report.
+# The role drives an Image-Based Upgrade entirely through LCA: it applies and
+# polls the ImageBasedUpgrade CR (Prep -> Upgrade) and patches it to Rollback
+# for a rollback. No ACM policies, ClusterGroupUpgrades or GitOps labels are
+# involved.
 #
-# Required inputs (no defaults; validated at the start of the role):
-#   ibu_hub_kubeconfig, ibu_sno_kubeconfig, ibu_site, ibu_target_version
+# Required inputs (validated at the start of the role):
+#   ibu_sno_kubeconfig
+#   when not rollback-only:
+#     ibu_hub_kubeconfig, ibu_site, ibu_seed_version
+#     (ibu_seed_image is optional; it is derived from the registry when empty)
 #
 # The role does not read caller/DCI variables directly; the caller passes them.
 
-# Path to the oc binary (used for the hub registry token).
-ibu_oc_path: /usr/local/bin/oc
-
 ibu_hub_kubeconfig: ""
 ibu_sno_kubeconfig: ""
+# Site name, used in the timing report filename.
 ibu_site: ""
-ibu_target_version: ""
+
+# --- Seed image -----------------------------------------------------------
+# Seed image reference and its OCP version
+# (ImageBasedUpgrade.spec.seedImageRef). When ibu_seed_image is empty it is
+# derived from the seed registry as
+# <registry>/openshift/seed_<ibu_site>:<ibu_seed_version>.
+ibu_seed_image: ""
+ibu_seed_version: ""
 
 # --- Operators ------------------------------------------------------------
 # Install OADP and the Lifecycle Agent with redhatci.ocp.olm_operator. When
 # false the role only checks that they are installed.
 ibu_install_operators: false
 ibu_operators_source: redhat-operators
-ibu_operators_source_ns: openshift-marketplace
 ibu_oadp_namespace: openshift-adp
-# Empty lets redhatci.ocp.olm_operator use the operator's default channel.
-ibu_oadp_channel: ""
 ibu_lca_namespace: openshift-lifecycle-agent
 ibu_lca_channel: stable
 
 # --- OADP backup ----------------------------------------------------------
 # The IBU oadpContent Backup/Restore objects target a BackupStorageLocation
-# named default. As in the eco-validation IBU role, the hub NooBaa
-# ObjectBucketClaim provides the bucket and credentials for the
-# cloud-credentials Secret and the DataProtectionApplication on the SNO.
+# named default, so OADP needs a DataProtectionApplication. An existing DPA is
+# left untouched; when none exists the role builds one from the hub NooBaa OBC.
 ibu_object_bucket_claim: ibu
 ibu_storage_namespace: openshift-storage
 # Skip TLS verification for the HTTPS S3 endpoint. Enable only for an endpoint
 # with a self-signed certificate (e.g. a hub NooBaa route).
 ibu_backup_s3_insecure: false
+# Create the standard ACM klusterlet Backup/Restore ConfigMap (oadp-cm) and
+# reference it from oadpContent. Enable for ACM-managed clusters.
+ibu_manage_oadp_content: false
+# Create a ConfigMap from the SNO CatalogSource and reference it from
+# extraManifests, so DU operators resolve after the pivot.
+ibu_manage_catalogsources: false
+ibu_catalogsource_name: redhat-operators
+ibu_catalogsource_namespace: openshift-marketplace
+# Extra oadpContent / extraManifests entries ({name, namespace}) referencing
+# caller-owned ConfigMaps.
+ibu_oadp_content: []
+ibu_extra_manifests: []
 
 # --- Registry -------------------------------------------------------------
 # Registry the seed image is pulled from. Empty means the hub internal image
@@ -56,59 +72,17 @@ ibu_seed_registry_authfile: ""
 # is always added.
 ibu_seed_registry_insecure: false
 
-ibu_configure_insecure_registry: true
-ibu_wait_mcp: true
-ibu_mcp_retries: 40
-ibu_mcp_delay: 15
-# Pull credentials for the seed image, used by LCA on the SNO.
-ibu_configure_lca_secret: true
-ibu_registry_user: registry-user
-ibu_registry_user_namespace: openshift
-ibu_lca_pull_secret_name: ibu-pull-secret
-
-# --- Site labels ----------------------------------------------------------
-# Update the site labels in the ZTP GitOps repository: the configuration
-# version is moved to ibu_target_version and ibu is set to true so the IBU
-# policies match the site. The ibu label is reset to false on exit.
-ibu_gitops_update_labels: true
-ibu_gitops_repo: ""
-ibu_gitops_branch: ""
-ibu_gitops_site_file: ""
-
-# --- ClusterGroupUpgrades and policies ------------------------------------
-# Policies and the TALM CGUs live in the per-site policies namespace created by
-# the ZTP policy generator.
-ibu_site_policy_namespace: "{{ ibu_site }}-policies"
-# Prefix of the generated per-version IBU policies. The role expects
-# <prefix>-prep-policy, <prefix>-upgrade-policy and <prefix>-rollback-policy,
-# plus the ibu-oadp-oadp-cm-policy OADP ConfigMap policy.
-ibu_policy_prefix: "group-ibu-cv{{ ibu_target_version }}"
-ibu_prep_cgu_namespace: "{{ ibu_site_policy_namespace }}"
-ibu_upgrade_cgu_namespace: "{{ ibu_site_policy_namespace }}"
-ibu_rollback_cgu_namespace: "{{ ibu_site_policy_namespace }}"
-# Default: 120 retries x 30s = 60 minutes.
-ibu_policy_retries: 120
-ibu_policy_delay: 30
-
-# Run the Rollback stage after a successful Upgrade (TALM rollback CGU).
-ibu_run_rollback: true
-
 # --- Rollback-only job ----------------------------------------------------
 # When true, run only the direct LCA rollback (patch ImageBasedUpgrade to
-# Rollback and wait) and skip Prep/Upgrade. Used by a separate rollback DCI
-# job; it does not need a TALM rollback policy or the hub kubeconfig.
+# Rollback and wait) and skip Prep/Upgrade. Used by a separate rollback job.
 ibu_rollback_only: false
 # Moving to Idle after a rollback makes LCA clean up resources that are useful
 # to troubleshoot a failed upgrade, so it is off by default. Set true only when
 # you intend to start another upgrade immediately.
 ibu_rollback_set_idle: false
-# The node reboots during rollback; allow up to 60 minutes by default.
-ibu_rollback_retries: 120
-ibu_rollback_delay: 30
 
 # --- Timing report --------------------------------------------------------
-ibu_collect_timing: true
 # Directory where the timing report is written. The caller sets it (e.g. to
-# job_logs.path); empty skips the report.
+# job_logs.path); empty collects the timings but skips the report file.
 ibu_output_dir: ""
 ...

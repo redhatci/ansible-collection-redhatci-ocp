@@ -4,18 +4,18 @@ argument_specs:
   main:
     short_description: Perform an Image-Based Upgrade (IBU) of a SNO cluster
     description:
-      - Performs an Image-Based Upgrade of a ZTP-deployed single-node OpenShift
-        cluster managed by ACM and TALM.
-      - Installs OADP and the Lifecycle Agent, prepares OADP backups, trusts
-        the hub image registry, drives the Prep, Upgrade and optional Rollback
-        ClusterGroupUpgrades, and writes an IBU timing report.
+      - Performs an Image-Based Upgrade of a single-node OpenShift cluster by
+        driving the Lifecycle Agent directly.
+      - Applies and polls ImageBasedUpgrade for the Prep and Upgrade stages;
+        Rollback is available as a separate rollback-only run.
+      - No ACM policies, ClusterGroupUpgrades or GitOps labels are involved.
       - The SNO is reached with ibu_sno_kubeconfig and the hub with
         ibu_hub_kubeconfig.
     options:
       ibu_hub_kubeconfig:
         type: path
         default: ""
-        description: Kubeconfig of the ACM hub cluster (required).
+        description: Kubeconfig of the hub cluster (required for a full upgrade).
 
       ibu_sno_kubeconfig:
         type: path
@@ -25,21 +25,23 @@ argument_specs:
       ibu_site:
         type: str
         default: ""
-        description: >-
-          SNO site name (required). Used as the ManagedCluster/policy namespace
-          and in the ClusterGroupUpgrade names.
+        description: Site name, used in the timing report filename.
 
-      ibu_target_version:
+      ibu_seed_image:
         type: str
         default: ""
         description: >-
-          Target solution configuration version (required), used in the site
-          label and the IBU policy names.
+          Seed image reference (ImageBasedUpgrade.spec.seedImageRef.image).
+          When empty it is derived from the seed registry as
+          <registry>/openshift/seed_<ibu_site>:<ibu_seed_version>.
 
-      ibu_oc_path:
+      ibu_seed_version:
         type: str
-        default: /usr/local/bin/oc
-        description: Path to the oc binary.
+        default: ""
+        description: >-
+          Seed image OCP version
+          (ImageBasedUpgrade.spec.seedImageRef.version). Required for a full
+          upgrade.
 
       ibu_install_operators:
         type: bool
@@ -53,22 +55,10 @@ argument_specs:
         default: redhat-operators
         description: CatalogSource used when installing the operators.
 
-      ibu_operators_source_ns:
-        type: str
-        default: openshift-marketplace
-        description: Namespace of ibu_operators_source.
-
       ibu_oadp_namespace:
         type: str
         default: openshift-adp
         description: OADP operator namespace.
-
-      ibu_oadp_channel:
-        type: str
-        default: ""
-        description: >-
-          OADP operator channel. When empty redhatci.ocp.olm_operator uses the
-          operator's default channel.
 
       ibu_lca_namespace:
         type: str
@@ -84,8 +74,7 @@ argument_specs:
         type: str
         default: ibu
         description: >-
-          Hub NooBaa ObjectBucketClaim that provides the OADP bucket and
-          credentials for the cloud-credentials Secret and the DPA.
+          Hub NooBaa ObjectBucketClaim used to create a DPA when none exists.
 
       ibu_storage_namespace:
         type: str
@@ -98,6 +87,46 @@ argument_specs:
         description: >-
           Skip TLS verification for the HTTPS S3 endpoint. Enable only for an
           endpoint with a self-signed certificate (e.g. a hub NooBaa route).
+
+      ibu_manage_oadp_content:
+        type: bool
+        default: false
+        description: >-
+          Create the standard ACM klusterlet Backup/Restore ConfigMap (oadp-cm)
+          and reference it from oadpContent.
+
+      ibu_manage_catalogsources:
+        type: bool
+        default: false
+        description: >-
+          Create a ConfigMap from the SNO CatalogSource and reference it from
+          extraManifests so DU operators resolve after the pivot.
+
+      ibu_catalogsource_name:
+        type: str
+        default: redhat-operators
+        description: SNO CatalogSource to preserve across the pivot.
+
+      ibu_catalogsource_namespace:
+        type: str
+        default: openshift-marketplace
+        description: Namespace of ibu_catalogsource_name.
+
+      ibu_oadp_content:
+        type: list
+        elements: dict
+        default: []
+        description: >-
+          Extra oadpContent entries ({name, namespace}) referencing
+          caller-owned ConfigMaps.
+
+      ibu_extra_manifests:
+        type: list
+        elements: dict
+        default: []
+        description: >-
+          Extra extraManifests entries ({name, namespace}) referencing
+          caller-owned ConfigMaps.
 
       ibu_seed_registry:
         type: str
@@ -120,120 +149,12 @@ argument_specs:
           Add the external registry to the SNO insecureRegistries. Only needed
           for a self-signed or HTTP registry.
 
-      ibu_configure_insecure_registry:
-        type: bool
-        default: true
-        description: Add the seed image registry to the SNO insecureRegistries.
-
-      ibu_wait_mcp:
-        type: bool
-        default: true
-        description: Wait for the MachineConfigPool update after patching insecureRegistries.
-
-      ibu_mcp_retries:
-        type: int
-        default: 40
-        description: Retries while waiting for the MachineConfigPool update.
-
-      ibu_mcp_delay:
-        type: int
-        default: 15
-        description: Seconds between MachineConfigPool retries.
-
-      ibu_configure_lca_secret:
-        type: bool
-        default: true
-        description: Create the LCA seed image pull Secret.
-
-      ibu_registry_user:
-        type: str
-        default: registry-user
-        description: Hub service account used to pull the seed image.
-
-      ibu_registry_user_namespace:
-        type: str
-        default: openshift
-        description: Namespace of ibu_registry_user.
-
-      ibu_lca_pull_secret_name:
-        type: str
-        default: ibu-pull-secret
-        description: >-
-          Name of the pull Secret in the LCA namespace. It must match the Prep
-          policy seedImageRef.pullSecretRef.name.
-
-      ibu_gitops_update_labels:
-        type: bool
-        default: true
-        description: >-
-          Update the site labels in the ZTP GitOps repository. Requires
-          ibu_gitops_repo, ibu_gitops_branch and ibu_gitops_site_file.
-
-      ibu_gitops_repo:
-        type: str
-        default: ""
-        description: GitOps repository that holds the site manifest.
-
-      ibu_gitops_branch:
-        type: str
-        default: ""
-        description: Branch of ibu_gitops_repo to update.
-
-      ibu_gitops_site_file:
-        type: str
-        default: ""
-        description: Path of the site manifest, relative to the repository root.
-
-      ibu_site_policy_namespace:
-        type: str
-        default: "{{ ibu_site }}-policies"
-        description: Namespace of the policies on the hub.
-
-      ibu_policy_prefix:
-        type: str
-        default: "group-ibu-cv{{ ibu_target_version }}"
-        description: >-
-          Prefix of the per-version IBU policies. The role expects
-          <prefix>-prep-policy, <prefix>-upgrade-policy and
-          <prefix>-rollback-policy, plus the ibu-oadp-oadp-cm-policy OADP
-          ConfigMap policy.
-
-      ibu_prep_cgu_namespace:
-        type: str
-        default: "{{ ibu_site_policy_namespace }}"
-        description: Namespace of the Preparation ClusterGroupUpgrade.
-
-      ibu_upgrade_cgu_namespace:
-        type: str
-        default: "{{ ibu_site_policy_namespace }}"
-        description: Namespace of the Upgrade ClusterGroupUpgrade.
-
-      ibu_rollback_cgu_namespace:
-        type: str
-        default: "{{ ibu_site_policy_namespace }}"
-        description: Namespace of the Rollback ClusterGroupUpgrade.
-
-      ibu_policy_retries:
-        type: int
-        default: 120
-        description: Retries while waiting for a policy to reach the expected state.
-
-      ibu_policy_delay:
-        type: int
-        default: 30
-        description: Seconds between policy retries.
-
-      ibu_run_rollback:
-        type: bool
-        default: true
-        description: Run the Rollback stage (TALM rollback CGU) after a successful Upgrade.
-
       ibu_rollback_only:
         type: bool
         default: false
         description: >-
-          Run only the direct LCA rollback (patch ImageBasedUpgrade to
-          Rollback and wait) and skip Prep/Upgrade.
+          Run only the direct LCA rollback (patch ImageBasedUpgrade to Rollback
+          and wait) and skip Prep/Upgrade.
 
       ibu_rollback_set_idle:
         type: bool
@@ -242,23 +163,10 @@ argument_specs:
           Move ImageBasedUpgrade to Idle after a completed rollback. Off by
           default because LCA deletes troubleshooting resources on Idle.
 
-      ibu_rollback_retries:
-        type: int
-        default: 120
-        description: Retries while waiting for the rollback to complete.
-
-      ibu_rollback_delay:
-        type: int
-        default: 30
-        description: Seconds between rollback retries.
-
-      ibu_collect_timing:
-        type: bool
-        default: true
-        description: Write the IBU timing report after the Upgrade stage.
-
       ibu_output_dir:
         type: str
         default: ""
-        description: Directory for the timing report. Empty skips it.
+        description: >-
+          Directory for the timing report. The timings are always collected;
+          when empty the report file is not written.
 ...

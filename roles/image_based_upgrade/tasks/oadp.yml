@@ -1,65 +1,85 @@
 ---
 # The IBU oadpContent Backup/Restore objects target a BackupStorageLocation
-# named default, so OADP needs a DataProtectionApplication.
+# named default, so OADP needs a DataProtectionApplication. An existing DPA is
+# left untouched; when none exists the role builds one from the hub NooBaa OBC.
 
-- name: Get the hub IBU backup bucket
+- name: Get the existing DataProtectionApplications
   kubernetes.core.k8s_info:
-    kubeconfig: "{{ ibu_hub_kubeconfig }}"
-    api_version: objectbucket.io/v1alpha1
-    kind: ObjectBucketClaim
-    name: "{{ ibu_object_bucket_claim }}"
-    namespace: "{{ ibu_storage_namespace }}"
-  register: _ibu_obc
-
-- name: Get the hub S3 route
-  kubernetes.core.k8s_info:
-    kubeconfig: "{{ ibu_hub_kubeconfig }}"
-    api_version: route.openshift.io/v1
-    kind: Route
-    name: s3
-    namespace: "{{ ibu_storage_namespace }}"
-  register: _ibu_s3
-
-- name: Get the hub IBU backup credentials
-  kubernetes.core.k8s_info:
-    kubeconfig: "{{ ibu_hub_kubeconfig }}"
-    api_version: v1
-    kind: Secret
-    name: "{{ ibu_object_bucket_claim }}"
-    namespace: "{{ ibu_storage_namespace }}"
-  register: _ibu_creds
-  no_log: true
-
-- name: Set the OADP backup inputs
-  vars:
-    _ibu_cloud_credentials: |
-      [default]
-      aws_access_key_id={{ _ibu_creds.resources[0].data.AWS_ACCESS_KEY_ID | b64decode }}
-      aws_secret_access_key={{ _ibu_creds.resources[0].data.AWS_SECRET_ACCESS_KEY | b64decode }}
-  ansible.builtin.set_fact:
-    ibu_s3_url: "https://{{ _ibu_s3.resources[0].spec.host }}"
-    ibu_backup_bucket_name: "{{ _ibu_obc.resources[0].spec.bucketName }}"
-    ibu_cloud_credentials: "{{ _ibu_cloud_credentials }}"
-  no_log: true
-
-- name: Create the Velero cloud-credentials Secret
-  kubernetes.core.k8s:
     kubeconfig: "{{ ibu_sno_kubeconfig }}"
-    definition:
-      apiVersion: v1
-      kind: Secret
-      type: Opaque
-      metadata:
-        name: cloud-credentials
-        namespace: "{{ ibu_oadp_namespace }}"
-      data:
-        cloud: "{{ ibu_cloud_credentials | b64encode }}"
-  no_log: true
+    api_version: oadp.openshift.io/v1alpha1
+    kind: DataProtectionApplication
+    namespace: "{{ ibu_oadp_namespace }}"
+  register: _ibu_dpa
 
-- name: Apply the DataProtectionApplication
-  kubernetes.core.k8s:
-    kubeconfig: "{{ ibu_sno_kubeconfig }}"
-    state: present
-    template:
-      path: "{{ role_path }}/templates/oadp.yaml.j2"
+- name: Use the existing OADP configuration
+  when: _ibu_dpa.resources | default([]) | length > 0
+  ansible.builtin.debug:
+    msg: >-
+      DataProtectionApplication already present in {{ ibu_oadp_namespace }};
+      leaving OADP untouched. Make sure it provides a BackupStorageLocation
+      named default.
+
+- name: Configure OADP from the hub NooBaa bucket
+  when: _ibu_dpa.resources | default([]) | length == 0
+  block:
+    - name: Get the hub IBU backup bucket
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ ibu_hub_kubeconfig }}"
+        api_version: objectbucket.io/v1alpha1
+        kind: ObjectBucketClaim
+        name: "{{ ibu_object_bucket_claim }}"
+        namespace: "{{ ibu_storage_namespace }}"
+      register: _ibu_obc
+
+    - name: Get the hub S3 route
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ ibu_hub_kubeconfig }}"
+        api_version: route.openshift.io/v1
+        kind: Route
+        name: s3
+        namespace: "{{ ibu_storage_namespace }}"
+      register: _ibu_s3
+
+    - name: Get the hub IBU backup credentials
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ ibu_hub_kubeconfig }}"
+        api_version: v1
+        kind: Secret
+        name: "{{ ibu_object_bucket_claim }}"
+        namespace: "{{ ibu_storage_namespace }}"
+      register: _ibu_creds
+      no_log: true
+
+    - name: Set the OADP backup inputs
+      vars:
+        _ibu_cloud_credentials: |
+          [default]
+          aws_access_key_id={{ _ibu_creds.resources[0].data.AWS_ACCESS_KEY_ID | b64decode }}
+          aws_secret_access_key={{ _ibu_creds.resources[0].data.AWS_SECRET_ACCESS_KEY | b64decode }}
+      ansible.builtin.set_fact:
+        ibu_s3_url: "https://{{ _ibu_s3.resources[0].spec.host }}"
+        ibu_backup_bucket_name: "{{ _ibu_obc.resources[0].spec.bucketName }}"
+        ibu_cloud_credentials: "{{ _ibu_cloud_credentials }}"
+      no_log: true
+
+    - name: Create the Velero cloud-credentials Secret
+      kubernetes.core.k8s:
+        kubeconfig: "{{ ibu_sno_kubeconfig }}"
+        definition:
+          apiVersion: v1
+          kind: Secret
+          type: Opaque
+          metadata:
+            name: cloud-credentials
+            namespace: "{{ ibu_oadp_namespace }}"
+          data:
+            cloud: "{{ ibu_cloud_credentials | b64encode }}"
+      no_log: true
+
+    - name: Apply the DataProtectionApplication
+      kubernetes.core.k8s:
+        kubeconfig: "{{ ibu_sno_kubeconfig }}"
+        state: present
+        template:
+          path: "{{ role_path }}/templates/oadp.yaml.j2"
 ...

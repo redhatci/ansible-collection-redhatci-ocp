@@ -91,7 +91,6 @@
           in /etc/containers/registries.conf; refusing to continue.
 
 - name: Wait for the MachineConfigPool to be ready
-  when: ibu_wait_mcp | bool
   kubernetes.core.k8s_info:
     kubeconfig: "{{ ibu_sno_kubeconfig }}"
     api_version: machineconfiguration.openshift.io/v1
@@ -110,6 +109,6 @@
     _ibu_mcp.resources[0].status.conditions | default([])
     | selectattr('type', 'equalto', 'RenderDegraded')
     | selectattr('status', 'equalto', 'True') | list | length > 0
-  retries: "{{ ibu_mcp_retries }}"
-  delay: "{{ ibu_mcp_delay }}"
+  retries: 40
+  delay: 15
 ...
