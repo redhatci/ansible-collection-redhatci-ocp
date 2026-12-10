@@ -1,0 +1,21 @@
+---
+# Preserve the SNO CatalogSource across the pivot: write it into a ConfigMap
+# referenced by ImageBasedUpgrade.spec.extraManifests, so the DU operators are
+# available after the pivot when the seed's minimal catalog is gone.
+- name: Get the SNO CatalogSource to preserve
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ ibu_sno_kubeconfig }}"
+    api_version: operators.coreos.com/v1alpha1
+    kind: CatalogSource
+    name: "{{ ibu_catalogsource_name }}"
+    namespace: "{{ ibu_catalogsource_namespace }}"
+  register: _ibu_catalogsource
+  failed_when: _ibu_catalogsource.resources | default([]) | length == 0
+
+- name: Create the catalogsources extraManifests ConfigMap
+  kubernetes.core.k8s:
+    kubeconfig: "{{ ibu_sno_kubeconfig }}"
+    state: present
+    template:
+      path: "{{ role_path }}/templates/catalogsources_cm.yaml.j2"
+...

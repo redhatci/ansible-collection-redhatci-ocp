@@ -1,0 +1,105 @@
+---
+# Direct LCA mode: apply and poll the ImageBasedUpgrade CR. No ACM policies,
+# CGUs or GitOps labels are involved.
+- name: Apply the ImageBasedUpgrade Prep stage
+  kubernetes.core.k8s:
+    kubeconfig: "{{ ibu_sno_kubeconfig }}"
+    state: present
+    definition:
+      apiVersion: lca.openshift.io/v1
+      kind: ImageBasedUpgrade
+      metadata:
+        name: upgrade
+      spec:
+        stage: Prep
+        seedImageRef:
+          version: "{{ ibu_seed_version }}"
+          image: "{{ ibu_effective_seed_image }}"
+          pullSecretRef:
+            name: ibu-pull-secret
+        oadpContent: "{{ ibu_effective_oadp_content }}"
+        extraManifests: "{{ ibu_effective_extra_manifests }}"
+
+# The SNO API can go down during the stages; keep the poll non-failing and
+# detect the Failed conditions explicitly.
+- name: Wait for the Prep stage to complete
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ ibu_sno_kubeconfig }}"
+    api_version: lca.openshift.io/v1
+    kind: ImageBasedUpgrade
+    name: upgrade
+  register: _ibu_cr
+  until: >-
+    (_ibu_cr.resources | default([]) | length > 0
+     and (_ibu_cr.resources[0].status.conditions | default([])
+          | selectattr('type', 'equalto', 'PrepCompleted')
+          | selectattr('status', 'equalto', 'True') | list | length > 0))
+    or (_ibu_cr.resources | default([]) | length > 0
+        and (_ibu_cr.resources[0].status.conditions | default([])
+             | selectattr('type', 'equalto', 'PrepInProgress')
+             | selectattr('status', 'equalto', 'False')
+             | selectattr('reason', 'equalto', 'Failed') | list | length > 0))
+  retries: 240
+  delay: 30
+  failed_when: false
+
+- name: Fail when the Prep stage did not complete
+  ansible.builtin.assert:
+    that:
+      - >-
+        _ibu_cr.resources | default([]) | length > 0
+        and (_ibu_cr.resources[0].status.conditions | default([])
+             | selectattr('type', 'equalto', 'PrepCompleted')
+             | selectattr('status', 'equalto', 'True') | list | length > 0)
+    fail_msg: >-
+      IBU Prep did not complete. Conditions:
+      {{ _ibu_cr.resources[0].status.conditions | default('unavailable')
+         if _ibu_cr.resources | default([]) | length > 0 else 'unavailable' }}
+
+- name: Patch the ImageBasedUpgrade to the Upgrade stage
+  kubernetes.core.k8s:
+    kubeconfig: "{{ ibu_sno_kubeconfig }}"
+    state: patched
+    merge_type: merge
+    definition:
+      apiVersion: lca.openshift.io/v1
+      kind: ImageBasedUpgrade
+      metadata:
+        name: upgrade
+      spec:
+        stage: Upgrade
+
+- name: Wait for the Upgrade stage to complete
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ ibu_sno_kubeconfig }}"
+    api_version: lca.openshift.io/v1
+    kind: ImageBasedUpgrade
+    name: upgrade
+  register: _ibu_cr
+  until: >-
+    (_ibu_cr.resources | default([]) | length > 0
+     and (_ibu_cr.resources[0].status.conditions | default([])
+          | selectattr('type', 'equalto', 'UpgradeCompleted')
+          | selectattr('status', 'equalto', 'True') | list | length > 0))
+    or (_ibu_cr.resources | default([]) | length > 0
+        and (_ibu_cr.resources[0].status.conditions | default([])
+             | selectattr('type', 'equalto', 'UpgradeInProgress')
+             | selectattr('status', 'equalto', 'False')
+             | selectattr('reason', 'equalto', 'Failed') | list | length > 0))
+  retries: 240
+  delay: 30
+  failed_when: false
+
+- name: Fail when the Upgrade stage did not complete
+  ansible.builtin.assert:
+    that:
+      - >-
+        _ibu_cr.resources | default([]) | length > 0
+        and (_ibu_cr.resources[0].status.conditions | default([])
+             | selectattr('type', 'equalto', 'UpgradeCompleted')
+             | selectattr('status', 'equalto', 'True') | list | length > 0)
+    fail_msg: >-
+      IBU Upgrade did not complete. Conditions:
+      {{ _ibu_cr.resources[0].status.conditions | default('unavailable')
+         if _ibu_cr.resources | default([]) | length > 0 else 'unavailable' }}
+...

@@ -52,8 +52,8 @@
              | selectattr('type', 'equalto', 'RollbackInProgress')
              | selectattr('status', 'equalto', 'False')
              | selectattr('reason', 'equalto', 'Failed') | list | length > 0))
-  retries: "{{ ibu_rollback_retries }}"
-  delay: "{{ ibu_rollback_delay }}"
+  retries: 120
+  delay: 30
   failed_when: false
 
 - name: Fail when the rollback did not complete
