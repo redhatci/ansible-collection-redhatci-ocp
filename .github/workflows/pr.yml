@@ -102,7 +102,7 @@ jobs:
           - stable-2.9          # used by DCI on RHEL8
           - stable-2.21         # latest stable version
       fail-fast: false
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
