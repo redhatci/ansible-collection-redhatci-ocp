@@ -25,8 +25,9 @@ argument_specs:
         description: Size requested for the Minio PersistentVolumeClaim.
       sm_storage_class:
         type: str
-        required: true
-        description: Storage class supporting ReadWriteMany volumes for the Minio data.
+        description: >
+          Storage class supporting ReadWriteMany volumes for the Minio data.
+          Required when sm_action is install, ignored on cleanup.
       sm_access_key_id:
         type: str
         required: true
