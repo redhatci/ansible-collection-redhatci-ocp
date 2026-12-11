@@ -42,14 +42,14 @@
     kind: PersistentVolumeClaim
     namespace: "{{ sm_namespace }}"
     name: "{{ pvc_name }}"
-  register: minio_pvc
+  register: _sm_pvc
   until:
-    - minio_pvc.resources is defined
-    - minio_pvc.resources[0].status.phase == "Bound"
+    - _sm_pvc.resources is defined
+    - _sm_pvc.resources[0].status.phase == "Bound"
   retries: 6
   delay: 10
 
-- name: Create the minio deployment
+- name: Create the Minio deployment
   kubernetes.core.k8s:
     definition:
       apiVersion: apps/v1
@@ -71,7 +71,7 @@
             volumes:
               - name: data
                 persistentVolumeClaim:
-                  claimName: minio-pvc-claim
+                  claimName: "{{ pvc_name }}"
             containers:
               - name: minio
                 volumeMounts:
@@ -101,7 +101,7 @@
                   initialDelaySeconds: 120
                   periodSeconds: 20
 
-- name: Create the minio service
+- name: Create the Minio service
   kubernetes.core.k8s:
     definition:
       apiVersion: v1
@@ -122,9 +122,62 @@
 - name: Get service info
   kubernetes.core.k8s_info:
     kind: Service
-    name: minio-service
+    name: "{{ service_name }}"
     namespace: "{{ sm_namespace }}"
-  register: service_info
+  register: _sm_service_info
+  changed_when: false
+
+- name: Get the cluster ingress domain
+  when:
+    - sm_route_enabled
+    - sm_route_host | trim | length == 0
+  kubernetes.core.k8s_info:
+    api_version: config.openshift.io/v1
+    kind: Ingress
+    name: cluster
+  register: _sm_ingress
+  changed_when: false
+
+- name: Compute the Minio Route host
+  when:
+    - sm_route_enabled
+  ansible.builtin.set_fact:
+    sm_route_host_fact: "{{ sm_route_host if (sm_route_host | trim | length > 0) else sm_route_name ~ '.minio.' ~ _sm_ingress.resources[0].spec.domain }}"
+
+- name: Create the Minio Route
+  when:
+    - sm_route_enabled
+  kubernetes.core.k8s:
+    definition:
+      apiVersion: route.openshift.io/v1
+      kind: Route
+      metadata:
+        name: "{{ sm_route_name }}"
+        namespace: "{{ sm_namespace }}"
+      spec:
+        host: "{{ sm_route_host_fact }}"
+        to:
+          name: "{{ service_name }}"
+        port:
+          targetPort: http
+
+- name: Create the S3 credentials Secret
+  when:
+    - sm_create_credentials
+  kubernetes.core.k8s:
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: "{{ sm_credentials_name }}"
+        namespace: "{{ sm_credentials_namespace | default(sm_namespace, true) }}"
+      type: Opaque
+      stringData:
+        cloud: |
+          [default]
+          aws_access_key_id = {{ sm_access_key_id }}
+          aws_secret_access_key = {{ sm_access_key_secret }}
+  no_log: true
 
 - name: "Create the initial bucket"
   kubernetes.core.k8s:
@@ -134,7 +187,7 @@
       kind: Job
       metadata:
         name: minio-bucket-creation
-        namespace: minio
+        namespace: "{{ sm_namespace }}"
       spec:
         template:
           metadata:
@@ -149,7 +202,7 @@
                   - >
                     mc --config-dir /tmp/
                     alias set
-                    local http://minio-service.{{ sm_namespace }}:9000
+                    local http://{{ service_name }}.{{ sm_namespace }}:9000
                     {{ sm_access_key_id }} {{ sm_access_key_secret }}
                     --api S3v4;
                     mc --config-dir /tmp/
@@ -162,4 +215,11 @@
     wait_condition:
       type: Complete
       status: "True"
-...
+
+- name: Show the Minio endpoints
+  when:
+    - sm_route_enabled
+  ansible.builtin.debug:
+    msg:
+      - "Inside the cluster: http://{{ service_name }}.{{ sm_namespace }}.svc:9000"
+      - "Outside the cluster: http://{{ sm_route_host_fact }}"

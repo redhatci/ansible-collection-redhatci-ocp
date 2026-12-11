@@ -1,0 +1,83 @@
+---
+argument_specs:
+  main:
+    short_description: Deploy Minio S3 compatible object storage
+    description: >
+      Deploys a Minio server with persistent storage, a Service and an
+      initial S3 bucket. The service can optionally be exposed through an
+      OpenShift Route and an S3 credentials Secret can be issued for backup
+      tools expecting AWS style credentials.
+    options:
+      sm_action:
+        type: str
+        default: install
+        choices:
+          - install
+          - cleanup
+        description: Whether to install or clean up the Minio resources.
+      sm_namespace:
+        type: str
+        default: minio
+        description: Namespace where the Minio resources are created.
+      sm_claim_size:
+        type: str
+        default: 10Gi
+        description: Size requested for the Minio PersistentVolumeClaim.
+      sm_storage_class:
+        type: str
+        required: true
+        description: Storage class supporting ReadWriteMany volumes for the Minio data.
+      sm_access_key_id:
+        type: str
+        required: true
+        description: Initial Minio access key, used as the S3 access key id.
+      sm_access_key_secret:
+        type: str
+        required: true
+        description: Initial Minio secret key, used as the S3 secret access key.
+      sm_bucket_name:
+        type: str
+        default: minio
+        description: Name of the initial S3 bucket created on the Minio instance.
+      sm_minio_image:
+        type: str
+        default: cgr.dev/chainguard/minio
+        description: Container image for the Minio server.
+      sm_minio_client:
+        type: str
+        default: cgr.dev/chainguard/minio-client
+        description: Container image for the Minio client creating the initial bucket.
+      sm_service_type:
+        type: str
+        default: NodePort
+        description: Type of the Minio Service, such as NodePort, LoadBalancer or ClusterIP.
+      sm_route_enabled:
+        type: bool
+        default: true
+        description: Expose the Minio Service through an OpenShift Route serving plain HTTP.
+      sm_route_name:
+        type: str
+        default: s3
+        description: Name of the OpenShift Route.
+      sm_route_host:
+        type: str
+        default: ""
+        description: >
+          Explicit host of the OpenShift Route. When empty, defaults to
+          '<sm_route_name>.minio.<cluster ingress domain>'. The role keeps
+          the computed value in the internal sm_route_host_fact fact and never
+          modifies this option.
+      sm_create_credentials:
+        type: bool
+        default: false
+        description: >
+          Create an S3 credentials Secret with an AWS style profile that
+          backup tools such as OADP/Velero can reference.
+      sm_credentials_name:
+        type: str
+        default: cloud-credentials
+        description: Name of the credentials Secret.
+      sm_credentials_namespace:
+        type: str
+        default: ""
+        description: Namespace of the credentials Secret. Defaults to sm_namespace when empty.
