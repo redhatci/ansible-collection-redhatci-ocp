@@ -1,8 +1,18 @@
 ---
+- name: Delete the external credentials Secret
+  when:
+    - sm_create_credentials
+    - sm_credentials_namespace | default(sm_namespace, true) != sm_namespace
+  kubernetes.core.k8s:
+    state: absent
+    api: v1
+    kind: Secret
+    name: "{{ sm_credentials_name }}"
+    namespace: "{{ sm_credentials_namespace | default(sm_namespace, true) }}"
+
 - name: "Delete Minio Namespace"
   kubernetes.core.k8s:
     state: absent
     api: "v1"
     kind: "Namespace"
     name: "{{ sm_namespace }}"
-...
