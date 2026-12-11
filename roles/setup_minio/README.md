@@ -17,7 +17,7 @@ Role tasks:
 | sm_minio_image                         | cgr.dev/chainguard/minio      | No         | Default Minio server image                          |
 | sm_minio_client                        | cgr.dev/chainguard/minio-client| No        | Default Minio client image                          |
 | sm_claim_size                          | 10Gi                          | No         | Requested storage for Minio                         |
-| sm_storage_class                       | undefined                     | Yes        | A storage Class with Support for RWX volumes        |
+| sm_storage_class                       | undefined                     | install only | A storage Class with Support for RWX volumes        |
 | sm_namespace                           | minio                         | No         | Deployment Namespace                                |
 | sm_access_key_id                       | empty                         | Yes        | Minio's Initial Username                            |
 | sm_access_key_secret                   | empty                         | Yes        | Minio's Initial Password                            |
@@ -69,7 +69,14 @@ Remove resources created by the role:
     name: redhatci.ocp.setup_minio
   vars:
     sm_action: cleanup
+    sm_create_credentials: true
+    sm_credentials_namespace: openshift-adp
 ```
+
+Note that the credentials Secret is only deleted when `sm_create_credentials`
+is true on cleanup. If the Secret was created with a custom
+`sm_credentials_name`/`sm_credentials_namespace`, cleanup must reuse those same
+values so the role removes the right Secret.
 
 # Access the Minio
 
@@ -141,7 +148,8 @@ credentials profile built from `sm_access_key_id`/`sm_access_key_secret`. An
 OADP DataProtectionApplication can reference this Secret in the
 `backupLocations.velero.credentials` field to authenticate against the Minio
 instance (with `s3Url` pointing to the Route endpoint and
-`s3ForcePathStyle: true`).
+`s3ForcePathStyle: true`). The credentials namespace is created by the role
+when it does not exist yet.
 
 # References
 

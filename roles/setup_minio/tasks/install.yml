@@ -161,6 +161,19 @@
         port:
           targetPort: http
 
+- name: Create the credentials namespace
+  when:
+    - sm_create_credentials
+    - sm_credentials_namespace is defined
+    - sm_credentials_namespace | trim | length > 0
+    - sm_credentials_namespace != sm_namespace
+  kubernetes.core.k8s:
+    definition:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: "{{ sm_credentials_namespace }}"
+
 - name: Create the S3 credentials Secret
   when:
     - sm_create_credentials
