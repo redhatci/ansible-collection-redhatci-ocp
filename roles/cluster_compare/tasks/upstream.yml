@@ -29,12 +29,14 @@
 - name: Run cluster compare using manifest for current OCP {{ cc_ocp_version }}
   block:
     - name: Run cluster-compare using manifests for OCP-{{ cc_ocp_version }}
+      # No shell pipeline and no stderr redirection: the module must capture
+      # stderr in the register, as the unsettled-API signature below searches
+      # _cc_cc_output.stderr. (/bin/sh on Debian/Ubuntu is dash, where
+      # "set -o pipefail" exits 2 and would stop kube-compare from running.)
       ansible.builtin.shell: >
-        set -o pipefail &&
         ./kubectl-cluster_compare -v
         -r {{ cc_reference }}
         -o json
-        2> {{ cc_work_dir }}/cluster-compare.stderr
       args:
         chdir: "{{ cc_work_dir }}"
       register: _cc_cc_output
