@@ -66,6 +66,24 @@
             and (_cc_cc_output.stdout | from_json).Summary.NumMissing is defined
             and (_cc_cc_output.stdout | from_json).Summary.NumMissing | int > 0
           )
+      # kube-compare exits 1 when diffs are found: that is a successful run.
+      # failed_when must therefore be redefined as a single expression (a
+      # failed_when list would AND its items and the first false item would
+      # mask the others): fail on a bad exit code, an unusable report, or
+      # the unsettled-API signature persisting to the last retry.
+      failed_when: >-
+        _cc_cc_output.rc not in [0, 1]
+        or (
+          (_cc_cc_output.stdout | default('') | trim | length) == 0
+          or not ((_cc_cc_output.stdout | trim) is match('^\{'))
+          or (_cc_cc_output.stdout | from_json).Summary is not defined
+        )
+        or (
+          _cc_cc_output.stderr is search('Not Supported By Cluster')
+          and (_cc_cc_output.stdout | trim) is match('^\{')
+          and (_cc_cc_output.stdout | from_json).Summary.NumMissing is defined
+          and (_cc_cc_output.stdout | from_json).Summary.NumMissing | int > 0
+        )
       changed_when: false
 
     - name: Write the cluster-compare JSON report
