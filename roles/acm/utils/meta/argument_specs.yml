@@ -103,7 +103,11 @@ argument_specs:
   validate-policies:
     short_description: Validate ACM policies compliance
     description: >
-      Validate that all ACM policies are compliant on the managed clusters. Fail if any enforced policy is non-compliant.
+      Validate that all ACM policies are compliant on the managed clusters.
+      Fail if any enforced policy is non-compliant. Fail also when the
+      validation does not converge within the retry budget: no matching
+      policy found in the namespace, or matching policies without a
+      compliance status (governance not reporting).
     options:
       utils_policy_retries:
         type: int

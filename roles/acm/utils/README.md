@@ -19,7 +19,7 @@ Brings functionality that is commonly used among those roles.
 | utils_ocp_version                   | None                                | disconnect-agent                 | OpenShift version to use by the Assisted Images service.
 | utils_iso_url                       | None                                | disconnect-agent                 | The URL to the ISO image to use in the Assisted Images service.
 | utils_root_fs_url                   | None                                | disconnect-agent                 | The URL to the rootfs image to use in the Assisted Images service.
-| utils_policy_retries                | 30                                  | validate-policies                | Number of retries for policy validation.
+| utils_policy_retries                | 30                                  | validate-policies                | Number of retries for policy validation. The task fails when validation has not converged by the last retry (no matching policy, or policies without a compliance status).
 | utils_policy_delay                  | 10                                  | validate-policies                | Delay in seconds between retries for policy validation.
 | utils_policy_namespace              | default                             | validate-policies                | The namespace where the ACM policies are deployed.
 | utils_policy_name_prefix            | ""                                  | validate-policies                | When set, only policies whose names start with this prefix are checked.
