@@ -40,29 +40,16 @@
     # run right after install can then report the affected templates as
     # Missing CRs while the live API serves them fine). Probe the groups the
     # reference needs with live queries and give the comparison a pristine
-    # cache so every attempt observes the real cluster state.
+    # cache so every attempt observes the real cluster state. The probes run
+    # through include_tasks with a loop_var so the retry semantics are those
+    # of a single task (until+loop evaluates per item on old Ansible).
     - name: Wait until the cluster serves the APIs the reference needs
-      kubernetes.core.k8s_info:
-        api_version: "{{ _probe.api_version }}"
-        kind: "{{ _probe.kind }}"
-      register: _cc_probe
-      until:
-        - >-
-          cc_readiness_probes | length
-          == (_cc_probe.results | default([]) | selectattr('resources', 'defined')
-              | map(attribute='resources') | map('length') | select('>', 0) | list | length)
-      failed_when:
-        - >-
-          cc_readiness_probes | length
-          != (_cc_probe.results | default([]) | selectattr('resources', 'defined')
-              | map(attribute='resources') | map('length') | select('>', 0) | list | length)
-      retries: "{{ cc_readiness_retries | default(20) }}"
-      delay: "{{ cc_readiness_delay | default(60) }}"
+      ansible.builtin.include_tasks:
+        file: probe-readiness.yml
       loop: "{{ cc_readiness_probes }}"
       loop_control:
         loop_var: _probe
         label: "{{ _probe.kind }}"
-      changed_when: false
 
     - name: Run cluster-compare using manifests for OCP-{{ cc_ocp_version }}
       # No shell pipeline and no stderr redirection: the module must capture
