@@ -10,6 +10,20 @@ cc_infra_type: core
 cc_ocp_supported: 4.16
 cc_logging: true
 
+# Compare readiness pre-flight: live queries against these kinds must return
+# at least one object before the comparison runs (fresh installs serve their
+# operator API groups with a lag, and the comparison refuses to produce a
+# report while the groups it needs are unavailable).
+cc_readiness_probes:
+  - api_version: ptp.openshift.io/v1
+    kind: PtpConfig
+  - api_version: sriovnetwork.openshift.io/v1
+    kind: SriovNetworkNodePolicy
+  - api_version: observability.openshift.io/v1
+    kind: ClusterLogForwarder
+cc_readiness_retries: 20
+cc_readiness_delay: 60
+
 # Mode of operation: "compare" (default) runs cluster-compare against a reference;
 # "generate" produces a new reference from the cluster (or a must-gather).
 cc_mode: compare
