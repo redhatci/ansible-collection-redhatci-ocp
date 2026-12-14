@@ -4,7 +4,7 @@
 # on older Ansible versions (2.9) until+loop evaluates per item against the
 # item's own result, which breaks aggregate conditions. Keeping the probe a
 # standalone task makes the readiness check behave identically everywhere.
-- name: "Wait until {{ _probe.kind }} is served with at least one object"
+- name: "Wait until at least one object is served for {{ _probe.kind }}"
   kubernetes.core.k8s_info:
     api_version: "{{ _probe.api_version }}"
     kind: "{{ _probe.kind }}"
