@@ -51,6 +51,8 @@
 /roles/gitops_configure_repo         @redhatci/ztp
 /roles/install_operator_gitops       @redhatci/ztp
 /roles/remove_ztp_gitops_resources   @redhatci/ztp
+/roles/generate_seed_image           @redhatci/ztp
+/roles/image_based_upgrade           @redhatci/ztp
 
 # maintainers
 /.github                             @redhatci/maintain
