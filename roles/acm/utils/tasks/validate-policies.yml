@@ -1,29 +1,75 @@
 ---
-- name: Get policies for the namespace
-  kubernetes.core.k8s_info:
-    api_version: policy.open-cluster-management.io/v1
-    kind: Policy
-    namespace: "{{ utils_policy_namespace }}"
-  register: all_policies
-  no_log: true
-  until:
-    - all_policies.resources is defined
-    - >-
-      all_policies.resources
-      | selectattr('metadata.name', 'match',
-      (utils_policy_name_prefix | default('')) | regex_escape)
-      | list | length > 0
-    - >-
-      all_policies.resources
-      | selectattr('metadata.name', 'match',
-      (utils_policy_name_prefix | default('')) | regex_escape)
-      | list
-      | json_query("[?status.compliant && status.compliant != 'Compliant'
-      && spec.remediationAction == 'enforce'].metadata.name")
-      | length == 0
-  retries: "{{ utils_policy_retries }}"
-  delay: "{{ utils_policy_delay }}"
-  failed_when: all_policies is undefined
+# Convergence (the until conditions below): every matching policy must exist
+# and have a compliance status reported by governance. Enforced-policy
+# compliance waits for convergence only under utils_policy_strict; otherwise
+# it is up to the "Fail if enforced policies are non-compliant" task, which
+# honors utils_policy_strict, so non-strict validation keeps tolerating
+# (while reporting) an enforced policy that stays non-compliant.
+- name: Wait for the ACM policies to converge
+  block:
+    - name: Get policies for the namespace
+      kubernetes.core.k8s_info:
+        api_version: policy.open-cluster-management.io/v1
+        kind: Policy
+        namespace: "{{ utils_policy_namespace }}"
+      register: all_policies
+      no_log: true
+      until:
+        - all_policies.resources is defined
+        - >-
+          all_policies.resources
+          | selectattr('metadata.name', 'match',
+          (utils_policy_name_prefix | default('')) | regex_escape)
+          | list | length > 0
+        - >-
+          (all_policies.resources
+          | selectattr('metadata.name', 'match',
+          (utils_policy_name_prefix | default('')) | regex_escape)
+          | rejectattr('status.compliant', 'defined')
+          | list | length) == 0
+        - >-
+          not (utils_policy_strict | default(true) | bool)
+          or (
+            all_policies.resources
+            | selectattr('metadata.name', 'match',
+            (utils_policy_name_prefix | default('')) | regex_escape)
+            | list
+            | json_query("[?status.compliant && status.compliant != 'Compliant'
+            && spec.remediationAction == 'enforce'].metadata.name")
+            | length == 0
+          )
+      retries: "{{ utils_policy_retries }}"
+      delay: "{{ utils_policy_delay }}"
+
+  # The retrieval runs with no_log: its retry-exhaustion failure would
+  # otherwise be censored. Report a sanitized reason from the last attempt
+  # (policy names and compliance status only, never the full API response).
+  rescue:
+    - name: Report why the policy validation did not converge
+      ansible.builtin.fail:
+        msg: >-
+          ACM policy validation did not converge within {{ utils_policy_retries }} retries
+          ({{ utils_policy_delay }}s delay) in namespace '{{ utils_policy_namespace }}':
+          {% set matching = all_policies.resources
+            | selectattr('metadata.name', 'match',
+            (utils_policy_name_prefix | default('')) | regex_escape)
+            | list %}
+          {% set statusless = matching | rejectattr('status.compliant', 'defined') | list %}
+          {% if matching | length == 0 %}
+          no policy matching '{{ utils_policy_name_prefix | default('') }}' found
+          in the namespace.
+          {% elif statusless | length > 0 %}
+          governance reports no compliance status for:
+          {{ statusless | json_query('[].metadata.name') | join(', ') }}.
+          {% else %}
+          non-compliant enforced policies:
+          {{ matching
+            | json_query("[?status.compliant && status.compliant != 'Compliant' && spec.remediationAction == 'enforce'].metadata.name")
+            | join(', ') }}.
+          {% endif %}
+      # Skipped for any non-convergence failure (module/API error): the
+      # original, censored error is then restored by the block.
+      when: all_policies.resources is defined
 
 - name: Validate ACM policies
   vars:

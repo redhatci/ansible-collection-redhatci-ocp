@@ -7,7 +7,7 @@
 - name: "Test_ if the file is present in the log folder"
   ansible.builtin.fail:
     msg: "Could not verify test results: {{ item | basename }} is not present"
-  failed_when:
+  when:
     - not junit_file.stat.exists
     # Do not fail when the option to skip missing files is on
     - not skip_absent_testfiles | bool
