@@ -127,13 +127,7 @@ jobs:
 
       # Fail when new errors appear
       - name: Run ansible-test sanity/units/integration
-        run: |
-          set -x
-          # Prefer using podman over docker
-          sudo apt-get update
-          apt-get download podman-docker
-          sudo dpkg --force-all -i podman-docker*.deb 2>/dev/null
-          ./hack/run_ansible_test.sh
+        run: ./hack/run_ansible_test.sh
         working-directory: ${{ matrix.ansible }}/ansible_collections/redhatci/ocp
 
   check-all-dependencies-are-merged:
