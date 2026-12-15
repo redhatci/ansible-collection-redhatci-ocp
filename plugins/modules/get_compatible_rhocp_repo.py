@@ -51,22 +51,25 @@ error:
 '''
 
 from ansible.module_utils.basic import AnsibleModule
-import subprocess
 
 
-def check_repository(version):
+def check_repository(module, version):
     try:
         current_major, current_minor = map(int, version.split('.'))
     except ValueError:
         raise ValueError("Invalid version format. It should be in 'major.minor' format.")
 
+    rc, out, err = module.run_command(['uname', '-m'])
+    if rc != 0:
+        raise RuntimeError(f"Failed to determine system architecture: {err.strip()}")
+    arch = out.strip()
+
     while current_minor >= 1:
-        repository = f"rhocp-{current_major}.{current_minor}-for-rhel-9-{subprocess.check_output(['uname', '-m']).decode().strip()}-rpms"
-        try:
-            subprocess.run(['dnf', '-v', 'repository-packages', repository, 'info', 'cri-o'], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        repository = f"rhocp-{current_major}.{current_minor}-for-rhel-9-{arch}-rpms"
+        rc, out, err = module.run_command(['dnf', '-v', 'repository-packages', repository, 'info', 'cri-o'])
+        if rc == 0:
             return f"{current_major}.{current_minor}"
-        except subprocess.CalledProcessError:
-            current_minor -= 1
+        current_minor -= 1
     return None
 
 
@@ -89,7 +92,7 @@ def main():
     version = module.params['version']
 
     try:
-        found_version = check_repository(version)
+        found_version = check_repository(module, version)
         if found_version is not None:
             result['version'] = found_version
             module.exit_json(**result)
