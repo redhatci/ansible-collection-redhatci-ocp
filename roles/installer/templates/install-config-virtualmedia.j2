@@ -146,7 +146,7 @@ platform:
         hardwareProfile: default
 {% endif %}
 {% endif %}
-{% if ((release_version.split('.')[0]|int == 4) and (release_version.split('.')[1]|int >= 6)) %}
+{% if ((release_version.split('.')[0]|int > 4) or ((release_version.split('.')[0]|int == 4) and (release_version.split('.')[1]|int >= 6))) %}
 {% if bootmode is defined and bootmode == 'legacy' %}
         bootMode: legacy
 {% endif %}
@@ -193,7 +193,7 @@ platform:
         hardwareProfile: unknown
 {% endif %}
 {% endif %}
-{% if ((release_version.split('.')[0]|int == 4) and (release_version.split('.')[1]|int >= 6)) %}
+{% if ((release_version.split('.')[0]|int > 4) or ((release_version.split('.')[0]|int == 4) and (release_version.split('.')[1]|int >= 6))) %}
 {% if bootmode is defined and bootmode == 'legacy' %}
         bootMode: legacy
 {% endif %}
