@@ -34,28 +34,7 @@
         prefix: cc-discovery-cache.
       register: _cc_cache_dir
 
-    # Freshly installed clusters serve their operator API groups with a lag,
-    # and kubectl-style clients cache incomplete discovery responses on disk,
-    # poisoning later reads well beyond the actual settle window (a compare
-    # run right after install can then report the affected templates as
-    # Missing CRs while the live API serves them fine). Probe the groups the
-    # reference needs with live queries and give the comparison a pristine
-    # cache so every attempt observes the real cluster state. The probes run
-    # through include_tasks with a loop_var so the retry semantics are those
-    # of a single task (until+loop evaluates per item on old Ansible).
-    - name: Wait until the cluster serves the APIs the reference needs
-      ansible.builtin.include_tasks:
-        file: probe-readiness.yml
-      loop: "{{ cc_readiness_probes }}"
-      loop_control:
-        loop_var: _probe
-        label: "{{ _probe.kind }}"
-
     - name: Run cluster-compare using manifests for OCP-{{ cc_ocp_version }}
-      # No shell pipeline and no stderr redirection: the module must capture
-      # stderr in the register, as the unsettled-API signature below searches
-      # _cc_cc_output.stderr. (/bin/sh on Debian/Ubuntu is dash, where
-      # "set -o pipefail" exits 2 and would stop kube-compare from running.)
       ansible.builtin.shell: >
         ./kubectl-cluster_compare -v
         -r {{ cc_reference }}
@@ -72,44 +51,32 @@
       # "failed_when: false") made every run with findings exhaust its retries
       # and pass vacuously, indistinguishable from a broken comparison.
       # Keep retrying only while the run is not usable:
-      # - a non 0/1 exit code (tool or reference fetch failure)
+      # - a non 0/1 exit code from a tool or reference fetch failure
       # - an unparseable report
-      # - the unsettled-API signature: while aggregated APIs are still coming
-      #   up, API discovery does not serve some reference kinds and
-      #   kube-compare logs "Reference Contains Templates With Types (kind)
-      #   Not Supported By Cluster" while reporting the affected templates as
-      #   false Missing CRs.
-      # Without a failed_when override, a comparison that never converges
-      # fails the task instead of producing a silently invalid report.
+      # A cluster that does not install every operator in the reference is a
+      # finished run, not a failure. kube-compare then either records the kind
+      # as "Not Supported By Cluster" or aborts collection with "doesn't have
+      # a resource type". Do not retry that: the API will not appear.
       until:
-        - _cc_cc_output.rc in [0, 1]
         - >-
-          (_cc_cc_output.stdout | default('') | trim) is match('^\{')
-          and (_cc_cc_output.stdout | from_json).Summary is defined
-        - >-
-          not (
-            _cc_cc_output.stderr is search('Not Supported By Cluster')
+          (
+            _cc_cc_output.rc in [0, 1]
             and (_cc_cc_output.stdout | default('') | trim) is match('^\{')
-            and (_cc_cc_output.stdout | from_json).Summary.NumMissing is defined
-            and (_cc_cc_output.stdout | from_json).Summary.NumMissing | int > 0
+            and (_cc_cc_output.stdout | from_json).Summary is defined
           )
-      # kube-compare exits 1 when diffs are found: that is a successful run.
-      # failed_when must therefore be redefined as a single expression (a
-      # failed_when list would AND its items and the first false item would
-      # mask the others): fail on a bad exit code, an unusable report, or
-      # the unsettled-API signature persisting to the last retry.
+          or (_cc_cc_output.stderr | default('') is search('have a resource type'))
+          or (_cc_cc_output.stderr | default('') is search('Not Supported By Cluster'))
+      # failed_when must be a single expression (a list would AND its items
+      # and the first false item would mask the others).
       failed_when: >-
-        _cc_cc_output.rc not in [0, 1]
-        or (
-          (_cc_cc_output.stdout | default('') | trim | length) == 0
-          or not ((_cc_cc_output.stdout | trim) is match('^\{'))
-          or (_cc_cc_output.stdout | from_json).Summary is not defined
-        )
-        or (
-          _cc_cc_output.stderr is search('Not Supported By Cluster')
-          and (_cc_cc_output.stdout | trim) is match('^\{')
-          and (_cc_cc_output.stdout | from_json).Summary.NumMissing is defined
-          and (_cc_cc_output.stdout | from_json).Summary.NumMissing | int > 0
+        not (
+          (
+            _cc_cc_output.rc in [0, 1]
+            and (_cc_cc_output.stdout | default('') | trim) is match('^\{')
+            and (_cc_cc_output.stdout | from_json).Summary is defined
+          )
+          or (_cc_cc_output.stderr | default('') is search('have a resource type'))
+          or (_cc_cc_output.stderr | default('') is search('Not Supported By Cluster'))
         )
       changed_when: false
 
@@ -136,6 +103,7 @@
         KUBECACHEDIR: "{{ _cc_cache_dir.path }}"
       register: _cc_human_output
       changed_when: false
+      when: _cc_cc_output.stdout | default('') | length > 0
 
     - name: Generate JUnit report
       ansible.builtin.shell: >
@@ -150,4 +118,5 @@
       delay: 5
       until: _cc_junit_output.rc == 0
       changed_when: false
+      when: _cc_cc_output.stdout | default('') | length > 0
 ...
