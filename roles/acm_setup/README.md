@@ -26,6 +26,7 @@ The configuration of the ACM hub can be customized by using the following variab
 | hub_fs_volume_size           | 50Gi                     | No        | This value specifies how much storage is allocated for storing logs, manifests, and kubeconfig files for the clusters. You might need to use a higher value if there are many clusters
 | hub_img_volume_size          | 80Gi                     | No        | This value specifies how much storage is allocated for the images of the clusters. You need to allow 1 GB of image storage for each instance of Red Hat Enterprise Linux CoreOS
 | hub_img_svc_skip_tls_verify  | false                    | No        | Skip TLS verification in the AgentServiceConfig for image service operations. Useful in environments with self-signed certificates or certificate issues.
+| hub_ironic_webserver_connection_timeout | 300           | No        | Seconds Ironic waits while checking the discovery ISO. Raised once on the hub metal3 pod.
 | hub_os_images                | <Undefined>              | No        | Locations of OS Images to be used when generating the discovery ISOs for different OpenShift versions. See [OS images](./README.md#os-images). It is mandatory for disconnected environments.
 
 ## Requirements

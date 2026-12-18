@@ -11,5 +11,6 @@ hub_fs_volume_size: 50Gi
 hub_img_volume_size: 80Gi
 hub_vm_external_network: true
 hub_img_svc_skip_tls_verify: false
+hub_ironic_webserver_connection_timeout: 300
 hub_use_configmap: false
 ...
