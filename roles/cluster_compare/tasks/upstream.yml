@@ -26,6 +26,31 @@
     - cc_infra_type == "ran"
     - cc_ocp_version is version("4.19", "<")
 
+- name: Validate the optional compare overrides file
+  when: cc_compare_overrides | default('') | length > 0
+  block:
+    - name: Expand the compare overrides path
+      ansible.builtin.set_fact:
+        cc_compare_overrides_path: "{{ cc_compare_overrides | ansible.builtin.expanduser }}"
+
+    - name: Check the compare overrides file
+      ansible.builtin.stat:
+        path: "{{ cc_compare_overrides_path }}"
+      register: _cc_compare_overrides_stat
+
+    - name: Ensure the compare overrides file exists
+      ansible.builtin.fail:
+        msg: >-
+          cc_compare_overrides is set to '{{ cc_compare_overrides }}' but
+          '{{ cc_compare_overrides_path }}' does not exist. Fix the path or
+          unset cc_compare_overrides to compare without overrides.
+      when: not _cc_compare_overrides_stat.stat.exists
+
+- name: Set the compare overrides command line arguments
+  ansible.builtin.set_fact:
+    cc_compare_overrides_args: >-
+      {{ '-p ' ~ cc_compare_overrides_path if cc_compare_overrides | default('') | length > 0 else '' }}
+
 - name: Run cluster compare using manifest for current OCP {{ cc_ocp_version }}
   block:
     - name: Prepare a clean discovery cache for the comparison
@@ -38,6 +63,7 @@
       ansible.builtin.shell: >
         ./kubectl-cluster_compare -v
         -r {{ cc_reference }}
+        {{ cc_compare_overrides_args }}
         -o json
       args:
         chdir: "{{ cc_work_dir }}"
@@ -95,6 +121,7 @@
       ansible.builtin.shell: >
         ./kubectl-cluster_compare
         -r {{ cc_reference }}
+        {{ cc_compare_overrides_args }}
         > {{ cc_reports_dir }}/{{ cc_compare_human_file }}
         2>/dev/null || true
       args:

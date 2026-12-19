@@ -55,6 +55,9 @@ find -type f ! -executable -name '*.py' -print -exec sed -i -e '1{\@^#!.*@d}' '{
 
 
 %changelog
+* Sun Dec 20 2026 Coding Agent <dcibot@redhat.com> - 7.1.EPOCH-VERS
+- cluster_compare: support kube-compare reference overrides via -p/--overrides
+
 * Fri Dec 18 2026 Beto Rdz <josearod@redhat.com> - 7.1.EPOCH-VERS
 - acm_setup: Allow raising ironic timeout
 
