@@ -490,6 +490,85 @@
         annotations:
           haproxy.router.openshift.io/timeout: 10m
 
+# Ironic validates the discovery ISO with an HTTP connection that defaults to 60s.
+# Raise it to 5 minutes
+- name: Find metal3 Ironic pod
+  kubernetes.core.k8s_info:
+    kind: Pod
+    namespace: openshift-machine-api
+    label_selectors:
+      - baremetal.openshift.io/cluster-baremetal-operator=metal3-state
+  register: _as_metal3_pods
+
+- name: Apply Ironic extra timeout conf
+  when: as_metal3_running | length > 0
+  vars:
+    as_ironic_timeout_desired: "[DEFAULT]\nwebserver_connection_timeout = {{ hub_ironic_webserver_connection_timeout | int }}\n"
+    as_metal3_running: "{{ _as_metal3_pods.resources | default([]) | json_query(\"[?status.phase=='Running']\") | default([], true) }}"
+    as_metal3_pod: "{{ (as_metal3_running | first | default({})).metadata.name | default('') }}"
+  block:
+    - name: Write Ironic extra timeout conf if needed
+      vars:
+        as_ironic_timeout_script: |
+          import json
+          import os
+          path = "/conf/ironic/99-image-timeout.conf"
+          desired = {{ as_ironic_timeout_desired | to_json }}
+          wrote = False
+          if not os.path.isfile(path) or open(path, "r").read() != desired:
+              os.makedirs(os.path.dirname(path), exist_ok=True)
+              with open(path, "w") as fh:
+                  fh.write(desired)
+              wrote = True
+          conf_mtime = os.path.getmtime(path)
+          pid1_start = os.stat("/proc/1").st_ctime
+          need_restart = wrote or pid1_start < conf_mtime
+          print(json.dumps({"wrote": wrote, "need_restart": need_restart}))
+      kubernetes.core.k8s_exec:
+        namespace: openshift-machine-api
+        pod: "{{ as_metal3_pod }}"
+        container: metal3-ironic
+        command: "python3 -c {{ as_ironic_timeout_script | quote }}"
+      register: _as_ironic_timeout_apply
+      changed_when: >-
+        (_as_ironic_timeout_apply.stdout | default('{}', true) | trim | from_json).wrote | default(false) | bool
+        or
+        (_as_ironic_timeout_apply.stdout | default('{}', true) | trim | from_json).need_restart | default(false) | bool
+
+    - name: Restart metal3-ironic container to load extra timeout conf
+      when: (_as_ironic_timeout_apply.stdout | default('{}', true) | trim | from_json).need_restart | default(false) | bool
+      kubernetes.core.k8s_exec:
+        namespace: openshift-machine-api
+        pod: "{{ as_metal3_pod }}"
+        container: metal3-ironic
+        command: "python3 -c {{ 'import os, signal; os.kill(1, signal.SIGTERM)' | quote }}"
+      register: _as_ironic_timeout_restart
+      failed_when: false
+      changed_when: true
+
+    - name: Wait for metal3-ironic container to be Ready
+      when: (_as_ironic_timeout_apply.stdout | default('{}', true) | trim | from_json).need_restart | default(false) | bool
+      kubernetes.core.k8s_info:
+        kind: Pod
+        namespace: openshift-machine-api
+        name: "{{ as_metal3_pod }}"
+      register: _as_metal3_ironic_wait
+      until:
+        - _as_metal3_ironic_wait.resources | length > 0
+        - _as_metal3_ironic_wait.resources[0].status.phase == 'Running'
+        - >-
+          (
+            _as_metal3_ironic_wait.resources[0].status.containerStatuses
+            | default([])
+            | selectattr('name', 'equalto', 'metal3-ironic')
+            | map(attribute='ready')
+            | list
+            | first
+            | default(false)
+          ) | bool
+      retries: 36
+      delay: 5
+
 - name: "Create an initial ClusterImageSet based on Hub release info"
   kubernetes.core.k8s:
     definition:
