@@ -1,0 +1,186 @@
+#
+# Copyright (C) 2026 Red Hat, Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License"); you may
+# not use this file except in compliance with the License. You may obtain
+# a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or in writing, software distributed under
+# the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
+# CONDITIONS OF ANY KIND, either express or implied. See the License for the
+# specific language governing permissions and limitations under the License.
+from __future__ import (absolute_import, division, print_function)
+__metaclass__ = type
+import json
+import os
+
+import pytest
+
+from ansible.module_utils import basic
+from ansible_collections.redhatci.ocp.plugins.modules import junit_ignore_failures
+
+FIXTURE = os.path.join(
+    os.path.dirname(__file__), "..", "data", "test_junit2dict_input.xml"
+)
+
+FAILURE = {
+    "failed_expectation": {"testcase": "test_fail.*", "passed": True},
+    "actual_result": {"testcase": "test_failing", "passed": False},
+}
+
+ABSENT = {
+    "expected_testcase_absent": {"testcase": "test_absent", "passed": True},
+}
+
+
+@pytest.fixture
+def junit_file(tmp_path):
+    target = tmp_path / "junit.xml"
+    with open(FIXTURE, "r") as fd:
+        target.write_text(fd.read())
+    return str(target)
+
+
+def read_properties(path):
+    from junitparser import JUnitXml, Properties
+
+    xml = JUnitXml.fromfile(path)
+    result = {}
+    for suite in xml:
+        for case in suite:
+            props = case.child(Properties)
+            result[case.name] = (
+                {p.name: p.value for p in props} if props is not None else {}
+            )
+    return result
+
+
+def read_suite_counts(path):
+    from junitparser import JUnitXml
+
+    xml = JUnitXml.fromfile(path)
+    return [
+        (suite.name, suite.tests, suite.failures, suite.errors, suite.skipped)
+        for suite in xml
+    ]
+
+
+def run_module(args, monkeypatch, tmp_path):
+    results = {}
+
+    def exit_json(self, **kwargs):
+        results.update(kwargs)
+        raise SystemExit(0)
+
+    def fail_json(self, **kwargs):
+        results.update(kwargs)
+        results["exception_raised"] = True
+        raise SystemExit(1)
+
+    monkeypatch.setattr(basic.AnsibleModule, "exit_json", exit_json)
+    monkeypatch.setattr(basic.AnsibleModule, "fail_json", fail_json)
+    args["_ansible_check_mode"] = args.get("_ansible_check_mode", False)
+    basic._ANSIBLE_ARGS = json.dumps({"ANSIBLE_MODULE_ARGS": args}).encode("utf-8")
+    try:
+        junit_ignore_failures.main()
+    except SystemExit:
+        pass
+    return results
+
+
+def test_annotate_failure(junit_file, monkeypatch, tmp_path):
+    results = run_module(
+        {"path": junit_file, "failures": [FAILURE], "ticket": "TEAM-1"},
+        monkeypatch,
+        tmp_path,
+    )
+    assert results["changed"] is True
+    assert results["annotated"] == ["test_failing"]
+
+    properties = read_properties(junit_file)
+    assert properties["test_failing"]["ignored"] == "true"
+    assert properties["test_failing"]["ticket"] == "TEAM-1"
+    # non matching testcases are untouched
+    assert properties["test_passing"] == {}
+    assert properties["test_ignored_failing"] == {"ignored": "True"}
+    assert properties["test_ignored_other_property"]["ignored"] == "false"
+
+
+def test_failure_element_and_counts_preserved(junit_file, monkeypatch, tmp_path):
+    before_counts = read_suite_counts(junit_file)
+    run_module(
+        {"path": junit_file, "failures": [FAILURE]}, monkeypatch, tmp_path
+    )
+    assert read_suite_counts(junit_file) == before_counts
+
+    with open(junit_file, "r") as fd:
+        content = fd.read()
+    assert '<failure message="assertion failed" type="failure">boom</failure>' in content
+    assert '<failure message="known flake" type="failure">flake</failure>' in content
+
+
+def test_idempotent(junit_file, monkeypatch, tmp_path):
+    run_module(
+        {"path": junit_file, "failures": [FAILURE], "ticket": "TEAM-1"},
+        monkeypatch,
+        tmp_path,
+    )
+    results = run_module(
+        {"path": junit_file, "failures": [FAILURE], "ticket": "TEAM-1"},
+        monkeypatch,
+        tmp_path,
+    )
+    assert results["changed"] is False
+    assert results["annotated"] == ["test_failing"]
+
+
+def test_check_mode_writes_nothing(junit_file, monkeypatch, tmp_path):
+    with open(junit_file, "r") as fd:
+        before = fd.read()
+    results = run_module(
+        {"path": junit_file, "failures": [FAILURE], "_ansible_check_mode": True},
+        monkeypatch,
+        tmp_path,
+    )
+    assert results["changed"] is True
+    assert results["annotated"] == ["test_failing"]
+    with open(junit_file, "r") as fd:
+        assert fd.read() == before
+
+
+def test_absent_expectations_are_skipped(junit_file, monkeypatch, tmp_path):
+    results = run_module(
+        {"path": junit_file, "failures": [ABSENT]}, monkeypatch, tmp_path
+    )
+    assert results["changed"] is False
+    assert results["annotated"] == []
+    assert read_properties(junit_file)["test_failing"] == {}
+
+
+def test_no_ticket_property_without_ticket(junit_file, monkeypatch, tmp_path):
+    run_module(
+        {"path": junit_file, "failures": [FAILURE]}, monkeypatch, tmp_path
+    )
+    properties = read_properties(junit_file)
+    assert properties["test_failing"] == {"ignored": "true"}
+
+
+def test_annotate_failures_pure_function():
+    with open(FIXTURE, "r") as fd:
+        text = fd.read()
+    changed, names, out = junit_ignore_failures.annotate_failures(
+        text, [FAILURE, ABSENT], "TEAM-1"
+    )
+    assert changed is True
+    assert names == ["test_failing"]
+    assert 'name="ignored" value="true"' in out
+    assert 'name="ticket" value="TEAM-1"' in out
+
+    changed2, names2, out2 = junit_ignore_failures.annotate_failures(
+        out, [FAILURE, ABSENT], "TEAM-1"
+    )
+    assert changed2 is False
+    assert names2 == ["test_failing"]
+    assert out2 == out

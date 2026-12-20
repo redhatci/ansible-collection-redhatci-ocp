@@ -1,0 +1,240 @@
+#!/usr/bin/python
+# -*- coding: utf-8 -*-
+
+# Copyright (C) 2026 Red Hat, Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License"); you may
+# not use this file except in compliance with the License. You may obtain
+# a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or in writing, software distributed under
+# the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
+# CONDITIONS OF ANY KIND, either express or implied. See the License for the
+# specific language governing permissions and limitations under the License.
+
+from __future__ import absolute_import, division, print_function
+
+__metaclass__ = type
+
+DOCUMENTATION = r"""
+---
+module: junit_ignore_failures
+
+short_description: Mark failing JUnit testcases as ignored
+
+version_added: "7.1.0"
+
+description:
+    - Annotate failing testcases of a JUnit XML file by adding a testcase
+      level C(<properties>) child with a property named C(ignored) set to the
+      string C(true) and, optionally, a property named C(ticket) carrying a
+      tracking ticket.
+    - The list of failures is the output of the
+      L(regex_diff filter,https://github.com/redhatci/ansible-collection-redhatci-ocp/blob/main/plugins/filter/regex_diff.py);
+      only entries carrying a C(failed_expectation) are processed, as entries
+      with C(expected_testcase_absent) have no testcase element to annotate.
+    - The module never rewrites or removes C(<failure>), C(<error>) or
+      C(<skipped>) elements, never modifies testcase attributes or testsuite
+      counts, and is idempotent (an already annotated file is left untouched).
+
+options:
+    path:
+        description:
+            - Path of the JUnit XML file to annotate in place.
+        required: true
+        type: path
+    failures:
+        description:
+            - The list of failed expectations as produced by the
+              C(regex_diff) filter.
+            - Only entries carrying a C(failed_expectation) with a
+              C(testcase) regular expression and a C(passed) boolean are
+              processed.
+        required: true
+        type: list
+        elements: dict
+    ticket:
+        description:
+            - Optional tracking ticket stored as a C(ticket) property on
+              every annotated testcase.
+        required: false
+        type: str
+
+author:
+    - Coding Agent (@dcibot)
+"""
+
+EXAMPLES = r"""
+- name: Mark tolerated failures as ignored
+  redhatci.ocp.junit_ignore_failures:
+    path: "{{ item }}"
+    failures: "{{ expectation_failed }}"
+    ticket: "{{ t.ticket | default(omit) }}"
+"""
+
+RETURN = r"""
+changed:
+    description: True when the JUnit XML file has been modified.
+    type: bool
+    returned: always
+annotated:
+    description: Names of the testcases that have been annotated.
+    type: list
+    elements: str
+    returned: always
+"""
+
+import re
+
+from ansible.module_utils.basic import AnsibleModule
+
+try:
+    from junitparser import JUnitXml, Properties, Property
+
+    HAS_JUNITPARSER = True
+    JUNITPARSER_ERROR = None
+except ImportError:
+    HAS_JUNITPARSER = False
+    JUNITPARSER_ERROR = None
+
+
+def _get_properties(case):
+    '''Return the <properties> child of a testcase, creating it when absent.
+
+    The element is attached to the testcase element so callers can mutate it
+    in place.
+    '''
+    properties = case.child(Properties)
+    if properties is None:
+        properties = Properties()
+        case.append(properties)
+    return properties
+
+
+def _set_property(properties, name, value):
+    '''Add or update a property named C(name) with C(value).
+
+    Return True when the property was added or its value changed.
+    '''
+    for prop in properties:
+        if prop.name == name:
+            if prop.value == value:
+                return False
+            prop.value = value
+            return True
+    properties.add_property(Property(name, value))
+    return True
+
+
+def annotate_failures(xml_text, failures, ticket=None):
+    '''Annotate the failing testcases of a JUnit XML document.
+
+    Takes the JUnit XML content as text, the failures as produced by the
+    regex_diff filter and an optional ticket. Returns a tuple with the
+    changed flag, the list of annotated testcase names and the resulting
+    XML text.
+    '''
+    if not HAS_JUNITPARSER:
+        raise Exception(JUNITPARSER_ERROR)
+
+    if isinstance(xml_text, bytes):
+        xml_text = xml_text.decode("utf-8")
+
+    xml = JUnitXml.fromstring(xml_text.encode("utf-8"))
+
+    failed_expectations = [
+        entry["failed_expectation"]
+        for entry in failures
+        if "failed_expectation" in entry
+    ]
+
+    changed = False
+    annotated_names = []
+    for suite in xml:
+        for case in suite:
+            for ex_case in failed_expectations:
+                if not re.search(ex_case.get("testcase", ""), str(case.name)):
+                    continue
+                # Skipped testcases are treated as passed, mirroring the
+                # junit2dict filter.
+                passed = case.is_passed or case.is_skipped
+                if passed == ex_case.get("passed"):
+                    continue
+                properties = _get_properties(case)
+                case_changed = _set_property(properties, "ignored", "true")
+                if ticket is not None:
+                    case_changed = _set_property(
+                        properties, "ticket", str(ticket)
+                    ) or case_changed
+                if case.name not in annotated_names:
+                    annotated_names.append(case.name)
+                changed = changed or case_changed
+
+    xml_text_out = xml.tostring()
+    if isinstance(xml_text_out, bytes):
+        xml_text_out = xml_text_out.decode("utf-8")
+
+    return changed, annotated_names, xml_text_out
+
+
+def run_module():
+    module_args = dict(
+        path=dict(type="path", required=True),
+        failures=dict(type="list", elements="dict", required=True),
+        ticket=dict(type="str", required=False, default=None),
+    )
+
+    result = dict(
+        changed=False,
+        annotated=[],
+    )
+
+    module = AnsibleModule(
+        argument_spec=module_args,
+        supports_check_mode=True,
+    )
+
+    if not HAS_JUNITPARSER:
+        module.fail_json(
+            msg="junitparser is required for this module",
+            exception=JUNITPARSER_ERROR,
+        )
+
+    path = module.params["path"]
+    failures = module.params["failures"]
+    ticket = module.params["ticket"]
+
+    try:
+        with open(path, "r") as fd:
+            xml_text = fd.read()
+        changed, annotated_names, xml_text_out = annotate_failures(
+            xml_text, failures, ticket
+        )
+    except Exception as e:  # pylint: disable=broad-except
+        module.fail_json(
+            msg="Failed to annotate failures in %s: %s" % (path, str(e)), **result
+        )
+
+    result["changed"] = changed
+    result["annotated"] = annotated_names
+
+    if changed and not module.check_mode:
+        xml = JUnitXml.fromstring(xml_text_out)
+        try:
+            xml.write(path)
+        except Exception as e:  # pylint: disable=broad-except
+            module.fail_json(
+                msg="Failed to write %s: %s" % (path, str(e)), **result
+            )
+
+    module.exit_json(**result)
+
+
+def main():
+    run_module()
+
+
+if __name__ == "__main__":
+    main()
