@@ -16,10 +16,30 @@
   ansible.builtin.set_fact:
     actual_results: "{{ item | redhatci.ocp.junit2dict }}"
 
+- name: "Compute_ the expectations diff for {{ item | basename }}"
+  ansible.builtin.set_fact:
+    vt_expectation_failed: "{{ t.expected_results | redhatci.ocp.regex_diff(actual_results) }}"
+
+- name: "Mark_ tolerated failures as ignored in {{ item | basename }}"
+  redhatci.ocp.junit_ignore_failures:
+    path: "{{ item }}"
+    failures: "{{ vt_expectation_failed }}"
+    ticket: "{{ t.ticket | default(omit) }}"
+  register: _vt_ignored
+  when:
+    - not t.mandatory | default(true) | bool
+    - vt_expectation_failed | length > 0
+
+- name: "Display_ the test results tolerated for {{ item | basename }}"
+  ansible.builtin.debug:
+    msg: "{{ item | basename }}: the failures of {{ _vt_ignored.annotated }} are tolerated and marked as ignored"
+  when:
+    - _vt_ignored.annotated is defined
+
 - name: "Validate_ all test results are as expected for {{ item | basename }}"
-  vars:
-    expectation_failed: "{{ t.expected_results | redhatci.ocp.regex_diff(actual_results) }}"
   ansible.builtin.fail:
-    msg: "The following expectations failed: {{ expectation_failed }}"
-  when: expectation_failed | length > 0
+    msg: "The following expectations failed: {{ vt_expectation_failed }}"
+  when:
+    - t.mandatory | default(true) | bool
+    - vt_expectation_failed | length > 0
 ...

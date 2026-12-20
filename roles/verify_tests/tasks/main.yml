@@ -5,7 +5,7 @@
       - junitparser
   become: true
 
-- name: Loop over mandatory test results
+- name: Loop over test results to verify
   ansible.builtin.include_tasks: read_junit_files.yml
   loop: "{{ tests_to_verify }}"
   loop_control:
