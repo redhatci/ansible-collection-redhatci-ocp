@@ -40,6 +40,9 @@
   ansible.builtin.fail:
     msg: "The following expectations failed: {{ vt_expectation_failed }}"
   when:
-    - t.mandatory | default(true) | bool
     - vt_expectation_failed | length > 0
+    # Expected-but-absent testcases fail the job even for non-mandatory
+    # entries, as only failed expectations can be tolerated.
+    - t.mandatory | default(true) | bool
+      or vt_expectation_failed | selectattr("expected_testcase_absent", "defined") | list | length > 0
 ...
