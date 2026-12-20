@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites disabled="0" errors="0" failures="2" tests="4" time="0.1">
+    <testsuite disabled="0" errors="0" failures="2" name="suite" skipped="0" tests="4" time="0.1">
+        <testcase classname="c" name="test_passing" time="0.01"/>
+        <testcase classname="c" name="test_failing" time="0.02">
+            <failure message="assertion failed" type="failure">boom</failure>
+        </testcase>
+        <testcase classname="c" name="test_ignored_failing" time="0.03">
+            <failure message="known flake" type="failure">flake</failure>
+            <properties>
+                <property name="ignored" value="True"/>
+            </properties>
+        </testcase>
+        <testcase classname="c" name="test_ignored_other_property" time="0.04">
+            <failure message="another failure" type="failure">bang</failure>
+            <properties>
+                <property name="ticket" value="ABC-1234"/>
+                <property name="ignored" value="false"/>
+            </properties>
+        </testcase>
+    </testsuite>
+</testsuites>
