@@ -33,6 +33,18 @@
       ansible.builtin.set_fact:
         cc_compare_overrides_path: "{{ cc_compare_overrides | ansible.builtin.expanduser }}"
 
+    - name: Ensure the compare overrides path is absolute
+      ansible.builtin.fail:
+        msg: >-
+          cc_compare_overrides is set to '{{ cc_compare_overrides }}' which
+          resolves to the relative path '{{ cc_compare_overrides_path }}'.
+          kube-compare runs from '{{ cc_work_dir }}', so relative paths cannot
+          be resolved reliably. Provide an absolute path (for example
+          '~/cluster-compare/overrides.yaml' or
+          '/etc/cluster-compare/overrides.yaml') or unset cc_compare_overrides
+          to compare without overrides.
+      when: not (cc_compare_overrides_path is abs)
+
     - name: Check the compare overrides file
       ansible.builtin.stat:
         path: "{{ cc_compare_overrides_path }}"
@@ -49,7 +61,7 @@
 - name: Set the compare overrides command line arguments
   ansible.builtin.set_fact:
     cc_compare_overrides_args: >-
-      {{ '-p ' ~ cc_compare_overrides_path if cc_compare_overrides | default('') | length > 0 else '' }}
+      {{ '-p ' ~ (cc_compare_overrides_path | ansible.builtin.quote) if cc_compare_overrides | default('') | length > 0 else '' }}
 
 - name: Run cluster compare using manifest for current OCP {{ cc_ocp_version }}
   block:
