@@ -5,6 +5,8 @@ _inclusion_ into a list of actual results.
 
 For example, you could provide just two tests to verify against a JUnit file with hundreds of tests. If these expected tests are in the list of the actual results, the job will pass. If they're absent, or the results for them differ from the expected, the job will fail.
 
+Every failing testcase of a JUnit file that is not matched by any expectation of any `tests_to_verify` entry is annotated in place with a testcase-level `ignored` property set to `true`, so it stays visible in the uploaded JUnit reports but does not block the job. Expected-but-mismatched testcases matched by a mandatory expectation still fail the job.
+
 Name                  | Default      | Description
 --------------------- | ------------ | -------------
 tests_to_verify       | undefined    | There is a complex list of expected results, where each element contains a JUnit filename (supports globbing) and a corresponding list of expected results. A sublist of expected results could include one or more pairs of 'testcase name' and 'passed'/'failed'. Each entry also accepts the optional keys described below.

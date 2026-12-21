@@ -2,6 +2,7 @@ class FilterModule(object):
     def filters(self):
         return {
             'regex_diff': self.regex_diff,
+            'regex_unmatched_failures': self.regex_unmatched_failures,
         }
 
     def regex_diff(self, expected, actual, mandatory=True):
@@ -36,3 +37,31 @@ class FilterModule(object):
             if absent:
                 failed_tests.append({'expected_testcase_absent': ex_case})
         return failed_tests
+
+    def regex_unmatched_failures(self, expected, actual):
+        '''
+        To compute the failing testcases of 'actual' that are not matched by
+        any expectation of 'expected' (same format as for regex_diff).
+        The result is a list of failed_expectation entries suitable for the
+        junit_ignore_failures module: every failing testcase not covered by
+        an expectation gets a synthetic expectation expecting it to pass, so
+        it is annotated as ignored in the JUnit file instead of remaining
+        silently unverified.
+        '''
+        from re import compile, escape
+        patterns = [compile(ex_case.get('testcase')) for ex_case in expected]
+        failures = []
+        for ac_case in actual:
+            if ac_case.get('passed'):
+                continue
+            if any(p.search(ac_case.get('testcase')) for p in patterns):
+                # matched by an expectation: the expectation itself decides
+                continue
+            failures.append({
+                'failed_expectation': {
+                    'testcase': escape(ac_case['testcase']),
+                    'passed': True,
+                },
+                'actual_result': ac_case,
+            })
+        return failures

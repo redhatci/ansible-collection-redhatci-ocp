@@ -22,15 +22,30 @@
       {{ t.expected_results | redhatci.ocp.regex_diff(vt_actual_results,
       t.mandatory | default(true) | bool) }}
 
-- name: "Mark_ tolerated failures as ignored in {{ item | basename }}"
+- name: "Compute_ the failures not matched by any expectation for {{ item | basename }}"
+  ansible.builtin.set_fact:
+    vt_unmatched_failures: >-
+      {{ vt_all_expected
+      | redhatci.ocp.regex_unmatched_failures(vt_actual_results) }}
+
+- name: "Mark_ tolerated and unmatched failures as ignored in {{ item | basename }}"
   redhatci.ocp.junit_ignore_failures:
     path: "{{ item }}"
-    failures: "{{ vt_expectation_failed }}"
+    failures: >-
+      {{ (vt_expectation_failed if not t.mandatory | default(true) | bool
+          else []) + vt_unmatched_failures }}
     ticket: "{{ t.ticket | default(omit) }}"
   register: _vt_ignored
   when:
-    - not t.mandatory | default(true) | bool
-    - vt_expectation_failed | length > 0
+    - (not t.mandatory | default(true) | bool
+       and vt_expectation_failed | length > 0)
+      or vt_unmatched_failures | length > 0
+
+- name: "Record_ the testcases marked as ignored in {{ item | basename }}"
+  ansible.builtin.set_fact:
+    vt_annotated_names: "{{ vt_annotated_names + (_vt_ignored.annotated | default([])) }}"
+  when:
+    - _vt_ignored.annotated is defined
 
 - name: "Display_ the test results tolerated for {{ item | basename }}"
   ansible.builtin.debug:

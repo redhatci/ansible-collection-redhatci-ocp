@@ -22,7 +22,7 @@
     # Do not fail when the option to skip missing files is on
     - not skip_absent_testfiles | bool
     - (vt_phase == "annotate" and
-       _vt_junit_files_annotate.skipped is defined) or
+       _vt_junit_files_annotate.skipped | default(false) | bool) or
       (vt_phase == "validate" and
-       _vt_junit_files_validate.skipped is defined)
+       _vt_junit_files_validate.skipped | default(false) | bool)
 ...

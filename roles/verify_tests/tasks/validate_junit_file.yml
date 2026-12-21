@@ -22,6 +22,20 @@
       {{ t.expected_results | redhatci.ocp.regex_diff(vt_actual_results,
       t.mandatory | default(true) | bool) }}
 
+- name: "Ignore_ the failures annotated by the annotate phase for {{ item | basename }}"
+  # In check mode the annotate phase does not write the report, so the
+  # failures it authorized to ignore are filtered out here using the names
+  # recorded during the annotate phase. Only waivers authorized by this
+  # run are honored, and only for non-mandatory entries.
+  ansible.builtin.set_fact:
+    vt_expectation_failed: >-
+      {{ vt_expectation_failed
+      | rejectattr('actual_result.testcase', 'in',
+                   vt_annotated_names | default([]))
+      if not t.mandatory | default(true) | bool else vt_expectation_failed }}
+  when:
+    - ansible_check_mode | default(false) | bool
+
 - name: "Validate_ all test results are as expected for {{ item | basename }}"
   ansible.builtin.fail:
     msg: "The following expectations failed: {{ vt_expectation_failed }}"

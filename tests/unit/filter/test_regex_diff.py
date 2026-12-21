@@ -78,3 +78,43 @@ def test_matching_results_no_diff():
     actual = [{"testcase": "test_ok", "passed": True, "ignored": False}]
     result = regex_diff.FilterModule().filters()["regex_diff"](expected, actual)
     assert result == []
+
+
+def test_unmatched_failures_returns_only_unmatched_failing_testcases():
+    expected = [{"testcase": "test_failing", "passed": True}]
+    actual = [
+        {"testcase": "test_failing", "passed": False, "ignored": False},
+        {"testcase": "test_other", "passed": False, "ignored": False},
+        {"testcase": "test_passing", "passed": True, "ignored": False},
+    ]
+    result = regex_diff.FilterModule().filters()["regex_unmatched_failures"](
+        expected, actual
+    )
+    assert result == [
+        {
+            "failed_expectation": {"testcase": "test_other", "passed": True},
+            "actual_result": {
+                "testcase": "test_other",
+                "passed": False,
+                "ignored": False,
+            },
+        },
+    ]
+
+
+def test_unmatched_failures_expectation_expecting_failure_matches():
+    expected = [{"testcase": "test_failing", "passed": False}]
+    actual = [{"testcase": "test_failing", "passed": False, "ignored": False}]
+    result = regex_diff.FilterModule().filters()["regex_unmatched_failures"](
+        expected, actual
+    )
+    assert result == []
+
+
+def test_unmatched_failures_empty_expectations():
+    actual = [{"testcase": "test_failing", "passed": False, "ignored": False}]
+    result = regex_diff.FilterModule().filters()["regex_unmatched_failures"](
+        [], actual
+    )
+    assert len(result) == 1
+    assert result[0]["failed_expectation"]["testcase"] == "test_failing"

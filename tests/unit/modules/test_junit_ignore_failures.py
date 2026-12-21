@@ -197,7 +197,7 @@ def test_duplicated_expectations_annotate_each_testcase_once(
 
 
 def test_annotate_failures_pure_function():
-    with open(FIXTURE, "r") as fd:
+    with open(FIXTURE, "rb") as fd:
         text = fd.read()
     changed, names, out = junit_ignore_failures.annotate_failures(
         text, [FAILURE, ABSENT], "TEAM-1"
@@ -208,8 +208,34 @@ def test_annotate_failures_pure_function():
     assert 'name="ticket" value="TEAM-1"' in out
 
     changed2, names2, out2 = junit_ignore_failures.annotate_failures(
-        out, [FAILURE, ABSENT], "TEAM-1"
+        out.encode("utf-8"), [FAILURE, ABSENT], "TEAM-1"
     )
     assert changed2 is False
     assert names2 == []
     assert out2 == out
+
+
+def test_annotate_failures_rejects_str():
+    with open(FIXTURE, "r") as fd:
+        text = fd.read()
+    with pytest.raises(TypeError):
+        junit_ignore_failures.annotate_failures(text, [FAILURE])
+
+
+def test_passing_testcase_is_not_annotated(junit_file, monkeypatch, tmp_path):
+    # an expectation expecting a failure matched by a passing testcase
+    # must not produce a waiver record
+    failure = {
+        "failed_expectation": {"testcase": "test_passing", "passed": False},
+        "actual_result": {"testcase": "test_passing", "passed": True},
+    }
+    results = run_module({"path": junit_file, "failures": [failure]}, monkeypatch, tmp_path)
+    assert results["changed"] is False
+    assert results["annotated"] == []
+    assert read_properties(junit_file)["test_passing"] == {}
+
+
+def test_write_preserves_file_mode(junit_file, monkeypatch, tmp_path):
+    os.chmod(junit_file, 0o644)
+    run_module({"path": junit_file, "failures": [FAILURE]}, monkeypatch, tmp_path)
+    assert (os.stat(junit_file).st_mode & 0o777) == 0o644

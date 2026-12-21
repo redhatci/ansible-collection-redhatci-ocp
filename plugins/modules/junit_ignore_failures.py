@@ -169,8 +169,8 @@ def _deduplicated_expectations(failures):
 def annotate_failures(xml_text, failures, ticket=None):
     '''Annotate the failing testcases of a JUnit XML document.
 
-    Takes the JUnit XML content as bytes (letting the XML parser honor the
-    encoding declaration; a str input is encoded as UTF-8), the failures as
+    Takes the JUnit XML content as bytes (so the XML parser honors the
+    encoding declaration; a str input is rejected), the failures as
     produced by the regex_diff filter and an optional ticket. Returns a
     tuple with the changed flag, the list of annotated testcase names and
     the resulting XML text.
@@ -179,7 +179,9 @@ def annotate_failures(xml_text, failures, ticket=None):
         raise Exception(JUNITPARSER_ERROR)
 
     if isinstance(xml_text, str):
-        xml_text = xml_text.encode("utf-8")
+        raise TypeError(
+            "annotate_failures expects the JUnit XML content as bytes"
+        )
 
     xml = JUnitXml.fromstring(xml_text)
 
@@ -204,6 +206,10 @@ def annotate_failures(xml_text, failures, ticket=None):
                 # Skipped testcases are treated as passed, mirroring the
                 # junit2dict filter.
                 passed = case.is_passed or case.is_skipped
+                if passed:
+                    # Only failing testcases are annotated; a passing
+                    # testcase never carries a failure waiver.
+                    continue
                 if passed == ex_case.get("passed"):
                     continue
                 properties = _get_properties(case)
@@ -212,7 +218,7 @@ def annotate_failures(xml_text, failures, ticket=None):
                     case_changed = _set_property(
                         properties, "ticket", str(ticket)
                     ) or case_changed
-                if case.name not in annotated_seen:
+                if case_changed and case.name not in annotated_seen:
                     annotated_seen.add(case.name)
                     annotated_names.append(case.name)
                 changed = changed or case_changed
@@ -232,12 +238,22 @@ def _atomic_write(path, xml_text_out):
     mid-write failure preserves the original report. The temporary file is
     removed on failure.
     '''
+    # tempfile.mkstemp creates the file with mode 0600; restore the
+    # original file's mode (and ownership when running as root) before
+    # the rename so the report keeps its permissions.
+    stat = os.stat(path)
     tmp_fd, tmp_path = tempfile.mkstemp(
         dir=os.path.dirname(path) or ".",
         prefix=os.path.basename(path) + ".",
         suffix=".tmp",
     )
     try:
+        os.fchmod(tmp_fd, stat.st_mode)
+        if os.geteuid() == 0:
+            try:
+                os.fchown(tmp_fd, stat.st_uid, stat.st_gid)
+            except OSError:
+                pass
         with os.fdopen(tmp_fd, "wb") as fd:
             fd.write(xml_text_out.encode("utf-8"))
         os.replace(tmp_path, path)

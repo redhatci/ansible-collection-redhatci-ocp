@@ -5,6 +5,13 @@
       - junitparser
   become: true
 
+- name: "Aggregate the expectations of all the entries"
+  ansible.builtin.set_fact:
+    vt_all_expected: >-
+      {{ tests_to_verify | selectattr('expected_results', 'defined')
+         | map(attribute='expected_results') | list | flatten }}
+    vt_annotated_names: []
+
 - name: Annotate the failures tolerated by the non-mandatory entries
   ansible.builtin.include_tasks: read_junit_files.yml
   loop: "{{ tests_to_verify }}"
