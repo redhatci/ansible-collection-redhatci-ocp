@@ -254,6 +254,14 @@ def _atomic_write(path, xml_text_out):
                 os.fchown(tmp_fd, stat.st_uid, stat.st_gid)
             except OSError:
                 pass
+        else:
+            # Not running as root: try to preserve the group ownership so
+            # group-read access survives the atomic replace when the
+            # writer is a member of the file's group.
+            try:
+                os.fchown(tmp_fd, -1, stat.st_gid)
+            except OSError:
+                pass
         with os.fdopen(tmp_fd, "wb") as fd:
             fd.write(xml_text_out.encode("utf-8"))
         os.replace(tmp_path, path)

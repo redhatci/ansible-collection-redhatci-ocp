@@ -59,7 +59,11 @@ class FilterModule(object):
                 continue
             failures.append({
                 'failed_expectation': {
-                    'testcase': escape(ac_case['testcase']),
+                    # Anchor the synthetic pattern so it matches only the
+                    # exact testcase name and not longer names sharing a
+                    # prefix or suffix (for example 'test' would also
+                    # match 'test_long').
+                    'testcase': '^' + escape(ac_case['testcase']) + '$',
                     'passed': True,
                 },
                 'actual_result': ac_case,

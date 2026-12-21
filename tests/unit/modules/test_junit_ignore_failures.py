@@ -237,5 +237,10 @@ def test_passing_testcase_is_not_annotated(junit_file, monkeypatch, tmp_path):
 
 def test_write_preserves_file_mode(junit_file, monkeypatch, tmp_path):
     os.chmod(junit_file, 0o644)
-    run_module({"path": junit_file, "failures": [FAILURE]}, monkeypatch, tmp_path)
+    results = run_module({"path": junit_file, "failures": [FAILURE]}, monkeypatch, tmp_path)
+    assert results["changed"] is True
+    assert results["annotated"] == ["test_failing"]
+    # re-read the file to prove the ignored property was actually written
+    properties = read_properties(junit_file)
+    assert properties["test_failing"]["ignored"] == "true"
     assert (os.stat(junit_file).st_mode & 0o777) == 0o644

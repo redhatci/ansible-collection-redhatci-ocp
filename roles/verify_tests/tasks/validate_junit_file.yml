@@ -23,18 +23,29 @@
       t.mandatory | default(true) | bool) }}
 
 - name: "Ignore_ the failures annotated by the annotate phase for {{ item | basename }}"
-  # In check mode the annotate phase does not write the report, so the
-  # failures it authorized to ignore are filtered out here using the names
-  # recorded during the annotate phase. Only waivers authorized by this
-  # run are honored, and only for non-mandatory entries.
+  # Waivers authorized by the annotate phase are honored for non-mandatory
+  # entries in both normal and check mode: in check mode the annotate phase
+  # did not write the report so the failures it authorized are filtered out
+  # here using the names recorded during the annotate phase; in normal mode
+  # the module already wrote the ignored property and regex_diff suppressed
+  # the mismatch, but an expectation explicitly matching an annotated
+  # failing testcase is filtered out the same way. Only failing testcases
+  # annotated by this run are waived (a passing testcase with the same name
+  # is never waived), and expectations without an actual result
+  # (expected-but-absent testcases) always remain fatal.
   ansible.builtin.set_fact:
     vt_expectation_failed: >-
-      {{ vt_expectation_failed
-      | rejectattr('actual_result.testcase', 'in',
-                   vt_annotated_names | default([]))
-      if not t.mandatory | default(true) | bool else vt_expectation_failed }}
-  when:
-    - ansible_check_mode | default(false) | bool
+      {{ (vt_expectation_failed
+          | selectattr('actual_result', 'undefined'))
+         + (vt_expectation_failed
+            | selectattr('actual_result', 'defined')
+            | selectattr('actual_result.passed'))
+         + (vt_expectation_failed
+            | selectattr('actual_result', 'defined')
+            | rejectattr('actual_result.passed')
+            | rejectattr('actual_result.testcase', 'in',
+                         vt_annotated_names | default([])))
+         if not t.mandatory | default(true) | bool else vt_expectation_failed }}
 
 - name: "Validate_ all test results are as expected for {{ item | basename }}"
   ansible.builtin.fail:
