@@ -132,8 +132,9 @@ def test_idempotent(junit_file, monkeypatch, tmp_path):
         monkeypatch,
         tmp_path,
     )
+    # the already ignored testcase is not re-annotated and not reported
     assert results["changed"] is False
-    assert results["annotated"] == ["test_failing"]
+    assert results["annotated"] == []
 
 
 def test_check_mode_writes_nothing(junit_file, monkeypatch, tmp_path):
@@ -167,6 +168,34 @@ def test_no_ticket_property_without_ticket(junit_file, monkeypatch, tmp_path):
     assert properties["test_failing"] == {"ignored": "true"}
 
 
+def test_already_ignored_testcase_is_not_reannotated(junit_file, monkeypatch, tmp_path):
+    failure = {
+        "failed_expectation": {"testcase": "test_ignored_failing", "passed": True},
+        "actual_result": {"testcase": "test_ignored_failing", "passed": False},
+    }
+    results = run_module(
+        {"path": junit_file, "failures": [failure], "ticket": "TEAM-2"},
+        monkeypatch,
+        tmp_path,
+    )
+    assert results["changed"] is False
+    assert results["annotated"] == []
+    # the existing waiver (ignored property and value) is left untouched
+    properties = read_properties(junit_file)
+    assert properties["test_ignored_failing"] == {"ignored": "True"}
+    assert "ticket" not in properties["test_ignored_failing"]
+
+
+def test_duplicated_expectations_annotate_each_testcase_once(
+    junit_file, monkeypatch, tmp_path
+):
+    results = run_module(
+        {"path": junit_file, "failures": [FAILURE, FAILURE]}, monkeypatch, tmp_path
+    )
+    assert results["changed"] is True
+    assert results["annotated"] == ["test_failing"]
+
+
 def test_annotate_failures_pure_function():
     with open(FIXTURE, "r") as fd:
         text = fd.read()
@@ -182,5 +211,5 @@ def test_annotate_failures_pure_function():
         out, [FAILURE, ABSENT], "TEAM-1"
     )
     assert changed2 is False
-    assert names2 == ["test_failing"]
+    assert names2 == []
     assert out2 == out

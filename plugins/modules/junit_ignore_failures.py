@@ -9,10 +9,11 @@
 #
 #      http://www.apache.org/licenses/LICENSE-2.0
 #
-# Unless required by applicable law or in writing, software distributed under
-# the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
-# CONDITIONS OF ANY KIND, either express or implied. See the License for the
-# specific language governing permissions and limitations under the License.
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
+# WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
+# License for the specific language governing permissions and limitations
+# under the License.
 
 from __future__ import absolute_import, division, print_function
 
@@ -38,6 +39,11 @@ description:
     - The module never rewrites or removes C(<failure>), C(<error>) or
       C(<skipped>) elements, never modifies testcase attributes or testsuite
       counts, and is idempotent (an already annotated file is left untouched).
+    - Testcases already carrying an C(ignored) property set to C(true) are
+      left untouched so an existing waiver is never overwritten.
+    - The report is written atomically (temporary file in the same
+      directory renamed over the original) so the original file is
+      preserved when the write fails.
 
 options:
     path:
@@ -70,7 +76,7 @@ EXAMPLES = r"""
 - name: Mark tolerated failures as ignored
   redhatci.ocp.junit_ignore_failures:
     path: "{{ item }}"
-    failures: "{{ expectation_failed }}"
+    failures: "{{ vt_expectation_failed }}"
     ticket: "{{ t.ticket | default(omit) }}"
 """
 
@@ -86,7 +92,9 @@ annotated:
     returned: always
 """
 
+import os
 import re
+import tempfile
 
 from ansible.module_utils.basic import AnsibleModule
 
@@ -128,32 +136,68 @@ def _set_property(properties, name, value):
     return True
 
 
+def _is_ignored(case):
+    '''Return True when the testcase carries a property named "ignored"
+    with the value "true" (case-insensitive), mirroring the junit2dict
+    filter.'''
+    properties = case.child(Properties)
+    if properties is None:
+        return False
+    for prop in properties:
+        if prop.name == "ignored" and str(prop.value).lower() == "true":
+            return True
+    return False
+
+
+def _deduplicated_expectations(failures):
+    '''Return the failed expectations deduplicated by testcase pattern and
+    expected status, preserving the original order.'''
+    seen = set()
+    expectations = []
+    for entry in failures:
+        if "failed_expectation" not in entry:
+            continue
+        ex_case = entry["failed_expectation"]
+        key = (ex_case.get("testcase", ""), ex_case.get("passed"))
+        if key in seen:
+            continue
+        seen.add(key)
+        expectations.append(ex_case)
+    return expectations
+
+
 def annotate_failures(xml_text, failures, ticket=None):
     '''Annotate the failing testcases of a JUnit XML document.
 
-    Takes the JUnit XML content as text, the failures as produced by the
-    regex_diff filter and an optional ticket. Returns a tuple with the
-    changed flag, the list of annotated testcase names and the resulting
-    XML text.
+    Takes the JUnit XML content as bytes (letting the XML parser honor the
+    encoding declaration; a str input is encoded as UTF-8), the failures as
+    produced by the regex_diff filter and an optional ticket. Returns a
+    tuple with the changed flag, the list of annotated testcase names and
+    the resulting XML text.
     '''
     if not HAS_JUNITPARSER:
         raise Exception(JUNITPARSER_ERROR)
 
-    if isinstance(xml_text, bytes):
-        xml_text = xml_text.decode("utf-8")
+    if isinstance(xml_text, str):
+        xml_text = xml_text.encode("utf-8")
 
-    xml = JUnitXml.fromstring(xml_text.encode("utf-8"))
+    xml = JUnitXml.fromstring(xml_text)
 
-    failed_expectations = [
-        entry["failed_expectation"]
-        for entry in failures
-        if "failed_expectation" in entry
-    ]
+    # A wildcard pattern matching several testcases yields one
+    # failed_expectation per testcase from the regex_diff filter; scan each
+    # expectation only once.
+    failed_expectations = _deduplicated_expectations(failures)
 
     changed = False
     annotated_names = []
+    annotated_seen = set()
     for suite in xml:
         for case in suite:
+            if _is_ignored(case):
+                # Never rewrite an existing waiver (for example one
+                # annotated by an earlier entry), mirroring analyse-job's
+                # is_ignored() semantics.
+                continue
             for ex_case in failed_expectations:
                 if not re.search(ex_case.get("testcase", ""), str(case.name)):
                     continue
@@ -168,7 +212,8 @@ def annotate_failures(xml_text, failures, ticket=None):
                     case_changed = _set_property(
                         properties, "ticket", str(ticket)
                     ) or case_changed
-                if case.name not in annotated_names:
+                if case.name not in annotated_seen:
+                    annotated_seen.add(case.name)
                     annotated_names.append(case.name)
                 changed = changed or case_changed
 
@@ -177,6 +222,31 @@ def annotate_failures(xml_text, failures, ticket=None):
         xml_text_out = xml_text_out.decode("utf-8")
 
     return changed, annotated_names, xml_text_out
+
+
+def _atomic_write(path, xml_text_out):
+    '''Write the XML text to C(path) atomically.
+
+    The content is first written to a temporary file in the same directory
+    and only renamed over the original path once the write succeeded, so a
+    mid-write failure preserves the original report. The temporary file is
+    removed on failure.
+    '''
+    tmp_fd, tmp_path = tempfile.mkstemp(
+        dir=os.path.dirname(path) or ".",
+        prefix=os.path.basename(path) + ".",
+        suffix=".tmp",
+    )
+    try:
+        with os.fdopen(tmp_fd, "wb") as fd:
+            fd.write(xml_text_out.encode("utf-8"))
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
 
 
 def run_module():
@@ -207,7 +277,9 @@ def run_module():
     ticket = module.params["ticket"]
 
     try:
-        with open(path, "r") as fd:
+        # Read the report as bytes so the XML parser honors the encoding
+        # declared in the document instead of forcing UTF-8.
+        with open(path, "rb") as fd:
             xml_text = fd.read()
         changed, annotated_names, xml_text_out = annotate_failures(
             xml_text, failures, ticket
@@ -221,9 +293,8 @@ def run_module():
     result["annotated"] = annotated_names
 
     if changed and not module.check_mode:
-        xml = JUnitXml.fromstring(xml_text_out)
         try:
-            xml.write(path)
+            _atomic_write(path, xml_text_out)
         except Exception as e:  # pylint: disable=broad-except
             module.fail_json(
                 msg="Failed to write %s: %s" % (path, str(e)), **result

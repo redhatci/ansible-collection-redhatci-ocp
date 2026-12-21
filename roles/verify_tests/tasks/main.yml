@@ -5,9 +5,19 @@
       - junitparser
   become: true
 
-- name: Loop over test results to verify
+- name: Annotate the failures tolerated by the non-mandatory entries
   ansible.builtin.include_tasks: read_junit_files.yml
   loop: "{{ tests_to_verify }}"
   loop_control:
     loop_var: t
+  vars:
+    vt_phase: annotate
+
+- name: Validate the expectations of all the entries
+  ansible.builtin.include_tasks: read_junit_files.yml
+  loop: "{{ tests_to_verify }}"
+  loop_control:
+    loop_var: t
+  vars:
+    vt_phase: validate
 ...

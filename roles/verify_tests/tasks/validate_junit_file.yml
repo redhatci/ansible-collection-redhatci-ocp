@@ -1,0 +1,33 @@
+---
+- name: "Verify the presence of file in the log folder"
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  register: _vt_junit_file
+
+- name: "Test_ if the file is present in the log folder"
+  ansible.builtin.fail:
+    msg: "Could not verify test results: {{ item | basename }} is not present"
+  when:
+    - not _vt_junit_file.stat.exists
+    # Do not fail when the option to skip missing files is on
+    - not skip_absent_testfiles | bool
+
+- name: "Retrieve the actual test results from {{ item | basename }}"
+  ansible.builtin.set_fact:
+    vt_actual_results: "{{ item | redhatci.ocp.junit2dict }}"
+
+- name: "Compute_ the expectations diff for {{ item | basename }}"
+  ansible.builtin.set_fact:
+    vt_expectation_failed: >-
+      {{ t.expected_results | redhatci.ocp.regex_diff(vt_actual_results,
+      t.mandatory | default(true) | bool) }}
+
+- name: "Validate_ all test results are as expected for {{ item | basename }}"
+  ansible.builtin.fail:
+    msg: "The following expectations failed: {{ vt_expectation_failed }}"
+  when:
+    - vt_expectation_failed | length > 0
+    # Expected-but-absent testcases fail the job even for non-mandatory
+    # entries, as only ignored failed expectations can be tolerated, and
+    # only by the non-mandatory entries.
+...

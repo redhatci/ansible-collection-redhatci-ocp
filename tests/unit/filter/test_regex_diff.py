@@ -36,12 +36,32 @@ def test_mismatch_not_ignored_produces_failure():
     ]
 
 
-def test_mismatch_ignored_is_tolerated():
+def test_mismatch_ignored_is_tolerated_when_not_mandatory():
     actual = [{"testcase": "test_failing", "passed": False, "ignored": True}]
-    result = regex_diff.FilterModule().filters()["regex_diff"](EXPECTED, actual)
+    result = regex_diff.FilterModule().filters()["regex_diff"](EXPECTED, actual, False)
     assert result == [
         {"expected_testcase_absent": {"testcase": "test_absent", "passed": True}},
     ]
+
+
+def test_mismatch_ignored_fails_when_mandatory():
+    actual = [{"testcase": "test_failing", "passed": False, "ignored": True}]
+    filters = regex_diff.FilterModule().filters()["regex_diff"]
+    for result in (
+        filters(EXPECTED, actual),
+        filters(EXPECTED, actual, True),
+    ):
+        assert result == [
+            {
+                "failed_expectation": {"testcase": "test_failing", "passed": True},
+                "actual_result": {
+                    "testcase": "test_failing",
+                    "passed": False,
+                    "ignored": True,
+                },
+            },
+            {"expected_testcase_absent": {"testcase": "test_absent", "passed": True}},
+        ]
 
 
 def test_expected_absent_still_fails_when_ignored_present():
