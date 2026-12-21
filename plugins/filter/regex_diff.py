@@ -57,8 +57,10 @@ class FilterModule(object):
                     # Anchor the synthetic pattern so it matches only the
                     # exact testcase name and not longer names sharing a
                     # prefix or suffix (for example 'test' would also
-                    # match 'test_long').
-                    'testcase': '^' + escape(ac_case['testcase']) + '$',
+                    # match 'test_long'), nor a variant of the name
+                    # carrying a trailing newline (\A and \Z do not match
+                    # before a final newline, unlike ^ and $).
+                    'testcase': r'\A' + escape(ac_case['testcase']) + r'\Z',
                     'passed': True,
                 },
                 'actual_result': ac_case,

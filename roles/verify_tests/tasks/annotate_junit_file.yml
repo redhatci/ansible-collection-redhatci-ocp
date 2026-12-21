@@ -23,8 +23,9 @@
       {{ t.expected_results | redhatci.ocp.regex_diff(vt_actual_results) }}
 
 - name: "Compute the mismatches of the mandatory expectations covering {{ item | basename }}"
-  # A failing testcase matched by a mandatory expectation of any entry
-  # covering this report is never waived, whatever the entry order.
+  # A failing testcase whose mandatory expectation of another entry
+  # covering this report is not met still fails the job, whatever the
+  # entry order: such a testcase is never waived.
   ansible.builtin.set_fact:
     vt_mandatory_mismatches: >-
       {{ vt_file_expected | selectattr('mandatory') | map(attribute='results')
@@ -53,7 +54,7 @@
              and not e.actual_result.passed
              and e.actual_result.testcase not in vt_mandatory_mismatches -%}
       {%- set _ = out.append({'failed_expectation': {'testcase':
-      '^' ~ (e.actual_result.testcase | ansible.builtin.regex_escape) ~ '$',
+      '\\A' ~ (e.actual_result.testcase | ansible.builtin.regex_escape) ~ '\\Z',
       'passed': true}, 'actual_result': e.actual_result}) -%}
       {%- endif -%}
       {%- endfor -%}

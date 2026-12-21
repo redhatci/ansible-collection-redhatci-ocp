@@ -1,16 +1,14 @@
 ---
 - name: Loop through the given JUnit files to annotate tolerated failures
   ansible.builtin.include_tasks: annotate_junit_file.yml
-  with_fileglob:
-    - "{{ job_logs.path }}/{{ t.filename }}"
+  loop: "{{ vt_entry_files }}"
   register: _vt_junit_files_annotate
   when:
     - vt_phase == "annotate"
 
 - name: Loop through the given JUnit files to validate the expectations
   ansible.builtin.include_tasks: validate_junit_file.yml
-  with_fileglob:
-    - "{{ job_logs.path }}/{{ t.filename }}"
+  loop: "{{ vt_entry_files }}"
   register: _vt_junit_files_validate
   when:
     - vt_phase == "validate"

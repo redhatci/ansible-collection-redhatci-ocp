@@ -20,6 +20,12 @@
       {%- endfor -%}
       {%- endfor -%}
       {{ mapping }}
+    vt_files_by_entry: >-
+      {%- set out = [] -%}
+      {%- for e in tests_to_verify -%}
+      {%- set _ = out.append(lookup('fileglob', job_logs.path ~ '/' ~ e.filename, wantlist=true)) -%}
+      {%- endfor -%}
+      {{ out }}
     vt_blocking_results: {}
 
 - name: Annotate the failures tolerated by the non-mandatory entries
@@ -27,14 +33,21 @@
   loop: "{{ tests_to_verify }}"
   loop_control:
     loop_var: t
+    extended: true
   vars:
     vt_phase: annotate
+    # Each entry's report paths were resolved once above, before any
+    # annotation ran: re-expanding the glob here would also pick up the
+    # <name>.txt backups created earlier in this phase.
+    vt_entry_files: "{{ vt_files_by_entry[ansible_loop.index0] }}"
 
 - name: Validate the expectations of all the entries
   ansible.builtin.include_tasks: read_junit_files.yml
   loop: "{{ tests_to_verify }}"
   loop_control:
     loop_var: t
+    extended: true
   vars:
     vt_phase: validate
+    vt_entry_files: "{{ vt_files_by_entry[ansible_loop.index0] }}"
 ...

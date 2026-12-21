@@ -84,7 +84,7 @@ def test_unmatched_failures_returns_only_unmatched_failing_testcases():
     )
     assert result == [
         {
-            "failed_expectation": {"testcase": "^test_other$", "passed": True},
+            "failed_expectation": {"testcase": "\\Atest_other\\Z", "passed": True},
             "actual_result": {
                 "testcase": "test_other",
                 "passed": False,
@@ -109,7 +109,7 @@ def test_unmatched_failures_empty_expectations():
         [], actual
     )
     assert len(result) == 1
-    assert result[0]["failed_expectation"]["testcase"] == "^test_failing$"
+    assert result[0]["failed_expectation"]["testcase"] == "\\Atest_failing\\Z"
 
 
 def test_unmatched_failures_pattern_is_anchored():
@@ -122,7 +122,7 @@ def test_unmatched_failures_pattern_is_anchored():
         [], actual
     )
     patterns = [e["failed_expectation"]["testcase"] for e in result]
-    assert patterns == ["^test$", "^test_long$"]
+    assert patterns == ["\\Atest\\Z", "\\Atest_long\\Z"]
     from re import compile
 
     for pattern, name in zip(patterns, ("test", "test_long")):
@@ -144,7 +144,7 @@ def test_anchored_unmatched_failure_does_not_waive_longer_testcase():
         [result[0]["failed_expectation"]], other
     )
     assert diff == [
-        {"expected_testcase_absent": {"testcase": "^test$", "passed": True}},
+        {"expected_testcase_absent": {"testcase": "\\Atest\\Z", "passed": True}},
     ]
 
 

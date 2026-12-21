@@ -18,7 +18,7 @@ Each `tests_to_verify` entry accepts the following optional keys:
 
 Key       | Type | Default | Description
 --------- | ---- | ------- | -----------
-mandatory | bool | true    | When set to `false`, expectations that are not met for this entry do not fail the job. The corresponding failing testcases are annotated in place in the JUnit file with a testcase-level `ignored` property set to `true` (and a `ticket` property when `ticket` is provided), so the tolerated failures are visible in the uploaded JUnit reports. Expected-but-absent testcases still fail the job, and so does a failing testcase matched by a mandatory expectation of another entry covering the same report, whatever the entry order.
+mandatory | bool | true    | When set to `false`, expectations that are not met for this entry do not fail the job. The corresponding failing testcases are annotated in place in the JUnit file with a testcase-level `ignored` property set to `true` (and a `ticket` property when `ticket` is provided), so the tolerated failures are visible in the uploaded JUnit reports. Expected-but-absent testcases still fail the job, and so does a failing testcase whose mandatory expectation of another entry covering the same report is not met, whatever the entry order.
 ticket     | str  | unset   | Tracking ticket stored as a `ticket` property on every testcase marked as ignored. It documents why the failure is tolerated.
 
 ```yaml

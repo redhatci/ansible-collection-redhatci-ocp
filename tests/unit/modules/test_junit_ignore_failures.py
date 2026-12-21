@@ -242,7 +242,7 @@ def test_exact_anchored_pattern_matches_only_the_exact_testcase(
     # regex_unmatched_failures filter) is matched with a set: it annotates
     # its own testcase only, never a longer name sharing a prefix
     failure = {
-        "failed_expectation": {"testcase": "^test_failing$", "passed": True},
+        "failed_expectation": {"testcase": "\\Atest_failing\\Z", "passed": True},
         "actual_result": {"testcase": "test_failing", "passed": False},
     }
     results = run_module(
@@ -260,7 +260,7 @@ def test_exact_anchored_pattern_expecting_failure_does_not_annotate(
     # an exact name expecting a failure (matching the testcase status) is
     # not a waiver
     failure = {
-        "failed_expectation": {"testcase": "^test_failing$", "passed": False},
+        "failed_expectation": {"testcase": "\\Atest_failing\\Z", "passed": False},
         "actual_result": {"testcase": "test_failing", "passed": False},
     }
     results = run_module(

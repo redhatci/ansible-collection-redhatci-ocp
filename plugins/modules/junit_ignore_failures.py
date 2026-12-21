@@ -168,16 +168,22 @@ def _deduplicated_expectations(failures):
 
 def _exact_name(pattern):
     '''Return the literal testcase name of a fully escaped anchored pattern
-    (C(^name$) as produced for example by the regex_unmatched_failures
-    filter), or None when the pattern actually uses regular expressions.
+    (C(\\Aname\\Z) as produced by the regex_unmatched_failures filter and
+    the verify_tests role for synthetic selectors), or None when the
+    pattern actually uses regular expressions.
 
-    Matching such a pattern is equivalent to an exact string comparison,
-    so the callers can use a set instead of a regex search per testcase.'''
-    if len(pattern) < 3 or not (
-        pattern.startswith("^") and pattern.endswith("$")
+    Only the C(\\A) and C(\\Z) anchors mark a pattern as a synthetic
+    literal-name selector: a configured pattern such as C(^TestCase$)
+    keeps its regular expression semantics (Python C($) also matches
+    before a trailing newline), so it stays on the regex matching path.
+    Matching a synthetic selector is equivalent to an exact string
+    comparison, so the callers can use a set instead of a regex search
+    per testcase.'''
+    if len(pattern) < 4 or not (
+        pattern.startswith(r"\A") and pattern.endswith(r"\Z")
     ):
         return None
-    inner = pattern[1:-1]
+    inner = pattern[2:-2]
     if re.escape(inner) == inner:
         return inner
     return None
@@ -207,9 +213,10 @@ def annotate_failures(xml_text, failures, ticket=None):
     # expectation only once.
     failed_expectations = _deduplicated_expectations(failures)
 
-    # Exact testcase names (fully escaped anchored patterns, as produced by
-    # the regex_unmatched_failures filter) are matched through a set while
-    # regex matching is reserved for the configured patterns: reports with
+    # Synthetic literal-name selectors (fully escaped patterns anchored
+    # with \A and \Z, as produced by the regex_unmatched_failures filter
+    # and the verify_tests role) are matched through a set while regex
+    # matching is reserved for the configured patterns: reports with
     # thousands of testcases are not scanned against thousands of synthetic
     # patterns. As a failing testcase is annotated when a matching
     # expectation disagrees with its status, only the expectations
