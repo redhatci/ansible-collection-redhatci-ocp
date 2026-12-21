@@ -15,6 +15,7 @@ from __future__ import (absolute_import, division, print_function)
 __metaclass__ = type
 import json
 import os
+import re
 
 import pytest
 
@@ -285,6 +286,83 @@ def test_regex_pattern_with_metacharacters_still_matches(
     )
     assert results["changed"] is True
     assert results["annotated"] == ["test_failing"]
+
+
+def test_anchored_selectors_of_names_with_metacharacters_use_exact_lookup(
+    tmp_path, monkeypatch
+):
+    # Testcase names containing spaces, brackets and hyphens produce
+    # fully escaped synthetic patterns whose literal name cannot be
+    # reconstructed from the pattern (re.escape of the escaped text adds
+    # another layer of backslashes): the literal name carried by the
+    # entry keeps them on the exact-lookup fast path instead of the
+    # per-testcase regex scan.
+    names = [
+        "[sig-network] Test A",
+        "[sig-arch] Life-cycle -- test",
+        "Test-with-hyphen",
+    ]
+    lines = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<testsuites disabled="0" errors="0" failures="4" tests="4" '
+        "time=\"0.1\">",
+        '<testsuite disabled="0" errors="0" failures="4" name="suite" '
+        'skipped="0" tests="4" time="0.1">',
+    ]
+    for name in names + ["Test A Suffix"]:
+        lines.append(
+            '<testcase classname="c" name="%s" time="0.01">'
+            '<failure message="failure" type="failure">boom</failure>'
+            "</testcase>" % name
+        )
+    lines += ["</testsuite>", "</testsuites>"]
+    target = tmp_path / "metacharacters.xml"
+    target.write_text("\n".join(lines))
+
+    failures = [
+        {
+            "failed_expectation": {
+                "testcase": r"\A" + re.escape(name) + r"\Z",
+                "passed": True,
+            },
+            "actual_result": {"testcase": name, "passed": False},
+        }
+        for name in names
+    ]
+
+    regex_searches = []
+
+    class ReSpy(object):
+        '''Record the regular expression searches run against the report
+        so the test can prove the synthetic selectors never reach the
+        regex matching path.'''
+
+        @staticmethod
+        def search(pattern, name):
+            regex_searches.append((pattern, name))
+            return re_search(pattern, name)
+
+    re_search = re.search
+    monkeypatch.setattr(junit_ignore_failures, "re", ReSpy)
+
+    with open(str(target), "rb") as fd:
+        changed, annotated, out = junit_ignore_failures.annotate_failures(
+            fd.read(), failures
+        )
+
+    # the synthetic selectors are resolved through the exact-name set:
+    # no regular expression search runs against the report
+    assert regex_searches == []
+    assert changed is True
+    # only the intended failures are annotated, never a longer name
+    # sharing a prefix
+    assert annotated == names
+    with open(str(target), "wb") as fd:
+        fd.write(out.encode("utf-8"))
+    properties = read_properties(str(target))
+    for name in names:
+        assert properties[name]["ignored"] == "true"
+    assert properties["Test A Suffix"] == {}
 
 
 def test_write_preserves_file_mode(junit_file, monkeypatch, tmp_path):

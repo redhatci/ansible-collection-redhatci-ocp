@@ -25,14 +25,18 @@
 - name: "Compute the mismatches of the mandatory expectations covering {{ item | basename }}"
   # A failing testcase whose mandatory expectation of another entry
   # covering this report is not met still fails the job, whatever the
-  # entry order: such a testcase is never waived.
+  # entry order: such a testcase is never waived. The dedup is case
+  # sensitive so TestNetwork and testNetwork stay two distinct
+  # mismatches: the membership checks below are case sensitive and
+  # would let a collapsed variant escape the mandatory gate.
   ansible.builtin.set_fact:
     vt_mandatory_mismatches: >-
       {{ vt_file_expected | selectattr('mandatory') | map(attribute='results')
          | list | flatten
          | redhatci.ocp.regex_diff(vt_actual_results)
          | selectattr('actual_result', 'defined')
-         | map(attribute='actual_result.testcase') | list | unique }}
+         | map(attribute='actual_result.testcase') | list
+         | unique(case_sensitive=true) }}
 
 - name: "Apply the tolerance policy for {{ item | basename }}"
   # The policy is decided here from the configuration and the actual

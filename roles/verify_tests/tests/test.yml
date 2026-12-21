@@ -102,6 +102,23 @@
           second: TestConnectivity
           second_failing: true
 
+    - name: "Generate the JUnit report with case-colliding testcase names"
+      ansible.builtin.copy:
+        dest: "{{ vt_reports }}/report_case.xml"
+        content: |
+          <?xml version="1.0" encoding="UTF-8"?>
+          <testsuites disabled="0" errors="0" failures="2" tests="3" time="0.1">
+              <testsuite disabled="0" errors="0" failures="2" name="suite" skipped="0" tests="3" time="0.1">
+                  <testcase classname="c" name="TestNetwork" time="0.01">
+                      <failure message="network failure" type="failure">boom</failure>
+                  </testcase>
+                  <testcase classname="c" name="testNetwork" time="0.02">
+                      <failure message="network failure" type="failure">boom</failure>
+                  </testcase>
+                  <testcase classname="c" name="TestPass" time="0.03"/>
+              </testsuite>
+          </testsuites>
+
     - name: "Scenario A: multiple tickets on one report, unmatched failures without a ticket"
       block:
         - name: "Run the role for report A"
@@ -363,6 +380,49 @@
         - name: "Scenario F must not fail"
           ansible.builtin.fail:
             msg: "scenario F failed: {{ ansible_failed_result.msg | default('') }}"
+
+    - name: "Scenario G: case variants of a mandatory failure are never waived"
+      block:
+        - name: "Run the role with case-colliding mandatory expectations"
+          ansible.builtin.include_role:
+            name: redhatci.ocp.verify_tests
+          vars:
+            job_logs:
+              path: "{{ vt_reports }}"
+            tests_to_verify:
+              - filename: "report_case.xml"
+                mandatory: false
+                ticket: "TEAM-6"
+                expected_results:
+                  - testcase: '.*Network'
+                    passed: true
+              - filename: "report_case.xml"
+                expected_results:
+                  - testcase: 'TestNetwork'
+                    passed: true
+                  - testcase: 'testNetwork'
+                    passed: true
+
+        - name: "Scenario G must fail on both mandatory mismatches"
+          ansible.builtin.fail:
+            msg: "scenario G did not block the job on the case-sensitive mandatory mismatches"
+
+      rescue:
+        - name: "Assert neither case variant received a waiver"
+          # The mandatory mismatches must be collected case
+          # sensitively: the case-insensitive dedup of the mandatory
+          # mismatch list collapses TestNetwork and testNetwork into a
+          # single entry, letting the lowercase variant escape the
+          # mandatory gate and be waived by the pattern of the
+          # non-mandatory entry.
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_result.msg is search('TestNetwork')
+              - ansible_failed_result.msg is search('testNetwork')
+              - ((vt_reports + '/report_case.xml') | redhatci.ocp.junit2dict
+                 | selectattr('testcase', 'equalto', 'TestNetwork') | map(attribute='ignored') | list) == [false]
+              - ((vt_reports + '/report_case.xml') | redhatci.ocp.junit2dict
+                 | selectattr('testcase', 'equalto', 'testNetwork') | map(attribute='ignored') | list) == [false]
 
     - name: "Remove the temporary log folder"
       ansible.builtin.file:

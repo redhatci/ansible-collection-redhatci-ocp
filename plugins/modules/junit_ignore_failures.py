@@ -58,6 +58,14 @@ options:
             - Only entries carrying a C(failed_expectation) with a
               C(testcase) regular expression and a C(passed) boolean are
               processed.
+            - Entries generated for a single testcase (by the
+              C(regex_unmatched_failures) filter or the verify_tests
+              role) also carry the literal testcase name in
+              C(actual_result.testcase) next to the
+              C(\A...\Z)-anchored C(failed_expectation.testcase)
+              pattern; such selectors are matched by exact name instead
+              of a regular expression search, while configured patterns
+              keep full regular expression semantics.
         required: true
         type: list
         elements: dict
@@ -150,43 +158,31 @@ def _is_ignored(case):
 
 
 def _deduplicated_expectations(failures):
-    '''Return the failed expectations deduplicated by testcase pattern and
-    expected status, preserving the original order.'''
+    '''Return the failed expectations deduplicated by testcase selector
+    and expected status, preserving the original order.
+
+    Each item is a tuple with the failed expectation and the literal
+    testcase name the entry was produced from (the C(actual_result)
+    testcase of the entry), or None when the entry carries no literal
+    name. The producers of synthetic per-testcase selectors (the
+    regex_unmatched_failures filter and the verify_tests role) always
+    carry the literal name alongside the anchored pattern.'''
     seen = set()
     expectations = []
     for entry in failures:
         if "failed_expectation" not in entry:
             continue
         ex_case = entry["failed_expectation"]
-        key = (ex_case.get("testcase", ""), ex_case.get("passed"))
+        literal = None
+        actual = entry.get("actual_result")
+        if isinstance(actual, dict):
+            literal = actual.get("testcase")
+        key = (ex_case.get("testcase", ""), ex_case.get("passed"), literal)
         if key in seen:
             continue
         seen.add(key)
-        expectations.append(ex_case)
+        expectations.append((ex_case, literal))
     return expectations
-
-
-def _exact_name(pattern):
-    '''Return the literal testcase name of a fully escaped anchored pattern
-    (C(\\Aname\\Z) as produced by the regex_unmatched_failures filter and
-    the verify_tests role for synthetic selectors), or None when the
-    pattern actually uses regular expressions.
-
-    Only the C(\\A) and C(\\Z) anchors mark a pattern as a synthetic
-    literal-name selector: a configured pattern such as C(^TestCase$)
-    keeps its regular expression semantics (Python C($) also matches
-    before a trailing newline), so it stays on the regex matching path.
-    Matching a synthetic selector is equivalent to an exact string
-    comparison, so the callers can use a set instead of a regex search
-    per testcase.'''
-    if len(pattern) < 4 or not (
-        pattern.startswith(r"\A") and pattern.endswith(r"\Z")
-    ):
-        return None
-    inner = pattern[2:-2]
-    if re.escape(inner) == inner:
-        return inner
-    return None
 
 
 def annotate_failures(xml_text, failures, ticket=None):
@@ -213,19 +209,33 @@ def annotate_failures(xml_text, failures, ticket=None):
     # expectation only once.
     failed_expectations = _deduplicated_expectations(failures)
 
-    # Synthetic literal-name selectors (fully escaped patterns anchored
-    # with \A and \Z, as produced by the regex_unmatched_failures filter
-    # and the verify_tests role) are matched through a set while regex
-    # matching is reserved for the configured patterns: reports with
-    # thousands of testcases are not scanned against thousands of synthetic
-    # patterns. As a failing testcase is annotated when a matching
-    # expectation disagrees with its status, only the expectations
-    # expecting a pass are kept for the exact names.
+    # Synthetic literal-name selectors are matched through a set while
+    # regex matching is reserved for the configured patterns: reports
+    # with thousands of testcases are not scanned against thousands of
+    # synthetic patterns. A synthetic selector is an anchored pattern
+    # (\A...\Z, as produced by the regex_unmatched_failures filter
+    # and the verify_tests role) whose entry carries the literal
+    # testcase name it was generated from; the name is taken directly
+    # from the entry instead of being reconstructed by unescaping the
+    # pattern, so testcase names containing regular expression
+    # metacharacters (spaces, brackets, hyphens) stay on the fast path.
+    # Only the \A and \Z anchors mark a selector as synthetic: a
+    # configured pattern such as ^TestCase$ keeps its regular
+    # expression semantics (Python $ also matches before a trailing
+    # newline) on the regex matching path. As a failing testcase is
+    # annotated when a matching expectation disagrees with its status,
+    # only the expectations expecting a pass are kept for the exact
+    # names.
     exact_names = set()
     regex_expectations = []
-    for ex_case in failed_expectations:
-        literal = _exact_name(ex_case.get("testcase", ""))
-        if literal is not None:
+    for ex_case, literal in failed_expectations:
+        pattern = ex_case.get("testcase", "")
+        if (
+            isinstance(literal, str)
+            and len(pattern) >= 4
+            and pattern.startswith(r"\A")
+            and pattern.endswith(r"\Z")
+        ):
             if ex_case.get("passed") is not False:
                 exact_names.add(literal)
         else:
