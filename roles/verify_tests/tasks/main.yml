@@ -5,12 +5,22 @@
       - junitparser
   become: true
 
-- name: "Aggregate the expectations of all the entries"
+- name: "Map each report file to the expectations covering it"
+  # The expectations are scoped per resolved report path so overlapping
+  # globs (network.xml vs storage.xml) do not leak into each other: a
+  # failing testcase annotated as unmatched is one matched by no
+  # expectation of any entry resolving to that exact report file.
   ansible.builtin.set_fact:
-    vt_all_expected: >-
-      {{ tests_to_verify | selectattr('expected_results', 'defined')
-         | map(attribute='expected_results') | list | flatten }}
-    vt_annotated_names: []
+    vt_expected_by_file: >-
+      {%- set mapping = {} -%}
+      {%- for e in tests_to_verify | selectattr('expected_results', 'defined') -%}
+      {%- for f in lookup('fileglob', job_logs.path ~ '/' ~ e.filename, wantlist=true) -%}
+      {%- set entry = {'mandatory': e.mandatory | default(true) | bool, 'results': e.expected_results} -%}
+      {%- set _ = mapping.update({f: mapping.get(f, []) + [entry]}) -%}
+      {%- endfor -%}
+      {%- endfor -%}
+      {{ mapping }}
+    vt_blocking_results: {}
 
 - name: Annotate the failures tolerated by the non-mandatory entries
   ansible.builtin.include_tasks: read_junit_files.yml

@@ -235,6 +235,58 @@ def test_passing_testcase_is_not_annotated(junit_file, monkeypatch, tmp_path):
     assert read_properties(junit_file)["test_passing"] == {}
 
 
+def test_exact_anchored_pattern_matches_only_the_exact_testcase(
+    junit_file, monkeypatch, tmp_path
+):
+    # a fully escaped anchored pattern (as produced by the
+    # regex_unmatched_failures filter) is matched with a set: it annotates
+    # its own testcase only, never a longer name sharing a prefix
+    failure = {
+        "failed_expectation": {"testcase": "^test_failing$", "passed": True},
+        "actual_result": {"testcase": "test_failing", "passed": False},
+    }
+    results = run_module(
+        {"path": junit_file, "failures": [failure]}, monkeypatch, tmp_path
+    )
+    assert results["changed"] is True
+    assert results["annotated"] == ["test_failing"]
+    properties = read_properties(junit_file)
+    assert properties["test_failing"]["ignored"] == "true"
+
+
+def test_exact_anchored_pattern_expecting_failure_does_not_annotate(
+    junit_file, monkeypatch, tmp_path
+):
+    # an exact name expecting a failure (matching the testcase status) is
+    # not a waiver
+    failure = {
+        "failed_expectation": {"testcase": "^test_failing$", "passed": False},
+        "actual_result": {"testcase": "test_failing", "passed": False},
+    }
+    results = run_module(
+        {"path": junit_file, "failures": [failure]}, monkeypatch, tmp_path
+    )
+    assert results["changed"] is False
+    assert results["annotated"] == []
+    assert read_properties(junit_file)["test_failing"] == {}
+
+
+def test_regex_pattern_with_metacharacters_still_matches(
+    junit_file, monkeypatch, tmp_path
+):
+    # regex matching is reserved for the configured patterns using regular
+    # expressions
+    failure = {
+        "failed_expectation": {"testcase": "^test_.*ing$", "passed": True},
+        "actual_result": {"testcase": "test_failing", "passed": False},
+    }
+    results = run_module(
+        {"path": junit_file, "failures": [failure]}, monkeypatch, tmp_path
+    )
+    assert results["changed"] is True
+    assert results["annotated"] == ["test_failing"]
+
+
 def test_write_preserves_file_mode(junit_file, monkeypatch, tmp_path):
     os.chmod(junit_file, 0o644)
     results = run_module({"path": junit_file, "failures": [FAILURE]}, monkeypatch, tmp_path)
@@ -244,3 +296,13 @@ def test_write_preserves_file_mode(junit_file, monkeypatch, tmp_path):
     properties = read_properties(junit_file)
     assert properties["test_failing"]["ignored"] == "true"
     assert (os.stat(junit_file).st_mode & 0o777) == 0o644
+
+
+def test_write_preserves_setgid_bit(junit_file, monkeypatch, tmp_path):
+    # the original mode is restored after the ownership change and the
+    # write: fchown can clear the setgid bit, so the mode is reapplied
+    # just before the rename
+    os.chmod(junit_file, 0o2755)
+    results = run_module({"path": junit_file, "failures": [FAILURE]}, monkeypatch, tmp_path)
+    assert results["changed"] is True
+    assert (os.stat(junit_file).st_mode & 0o7777) == 0o2755

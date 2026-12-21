@@ -166,6 +166,23 @@ def _deduplicated_expectations(failures):
     return expectations
 
 
+def _exact_name(pattern):
+    '''Return the literal testcase name of a fully escaped anchored pattern
+    (C(^name$) as produced for example by the regex_unmatched_failures
+    filter), or None when the pattern actually uses regular expressions.
+
+    Matching such a pattern is equivalent to an exact string comparison,
+    so the callers can use a set instead of a regex search per testcase.'''
+    if len(pattern) < 3 or not (
+        pattern.startswith("^") and pattern.endswith("$")
+    ):
+        return None
+    inner = pattern[1:-1]
+    if re.escape(inner) == inner:
+        return inner
+    return None
+
+
 def annotate_failures(xml_text, failures, ticket=None):
     '''Annotate the failing testcases of a JUnit XML document.
 
@@ -190,6 +207,23 @@ def annotate_failures(xml_text, failures, ticket=None):
     # expectation only once.
     failed_expectations = _deduplicated_expectations(failures)
 
+    # Exact testcase names (fully escaped anchored patterns, as produced by
+    # the regex_unmatched_failures filter) are matched through a set while
+    # regex matching is reserved for the configured patterns: reports with
+    # thousands of testcases are not scanned against thousands of synthetic
+    # patterns. As a failing testcase is annotated when a matching
+    # expectation disagrees with its status, only the expectations
+    # expecting a pass are kept for the exact names.
+    exact_names = set()
+    regex_expectations = []
+    for ex_case in failed_expectations:
+        literal = _exact_name(ex_case.get("testcase", ""))
+        if literal is not None:
+            if ex_case.get("passed") is not False:
+                exact_names.add(literal)
+        else:
+            regex_expectations.append(ex_case)
+
     changed = False
     annotated_names = []
     annotated_seen = set()
@@ -200,28 +234,34 @@ def annotate_failures(xml_text, failures, ticket=None):
                 # annotated by an earlier entry), mirroring analyse-job's
                 # is_ignored() semantics.
                 continue
-            for ex_case in failed_expectations:
-                if not re.search(ex_case.get("testcase", ""), str(case.name)):
-                    continue
-                # Skipped testcases are treated as passed, mirroring the
-                # junit2dict filter.
-                passed = case.is_passed or case.is_skipped
-                if passed:
-                    # Only failing testcases are annotated; a passing
-                    # testcase never carries a failure waiver.
-                    continue
-                if passed == ex_case.get("passed"):
-                    continue
-                properties = _get_properties(case)
-                case_changed = _set_property(properties, "ignored", "true")
-                if ticket is not None:
-                    case_changed = _set_property(
-                        properties, "ticket", str(ticket)
-                    ) or case_changed
-                if case_changed and case.name not in annotated_seen:
-                    annotated_seen.add(case.name)
-                    annotated_names.append(case.name)
-                changed = changed or case_changed
+            # Skipped testcases are treated as passed, mirroring the
+            # junit2dict filter.
+            passed = case.is_passed or case.is_skipped
+            if passed:
+                # Only failing testcases are annotated; a passing
+                # testcase never carries a failure waiver.
+                continue
+            name = str(case.name)
+            annotate = name in exact_names
+            if not annotate:
+                for ex_case in regex_expectations:
+                    if not re.search(ex_case.get("testcase", ""), name):
+                        continue
+                    if ex_case.get("passed") != passed:
+                        annotate = True
+                        break
+            if not annotate:
+                continue
+            properties = _get_properties(case)
+            case_changed = _set_property(properties, "ignored", "true")
+            if ticket is not None:
+                case_changed = _set_property(
+                    properties, "ticket", str(ticket)
+                ) or case_changed
+            if case_changed and name not in annotated_seen:
+                annotated_seen.add(name)
+                annotated_names.append(name)
+            changed = changed or case_changed
 
     xml_text_out = xml.tostring()
     if isinstance(xml_text_out, bytes):
@@ -239,8 +279,8 @@ def _atomic_write(path, xml_text_out):
     removed on failure.
     '''
     # tempfile.mkstemp creates the file with mode 0600; restore the
-    # original file's mode (and ownership when running as root) before
-    # the rename so the report keeps its permissions.
+    # original file's mode and ownership before the rename so the report
+    # keeps its permissions.
     stat = os.stat(path)
     tmp_fd, tmp_path = tempfile.mkstemp(
         dir=os.path.dirname(path) or ".",
@@ -248,7 +288,6 @@ def _atomic_write(path, xml_text_out):
         suffix=".tmp",
     )
     try:
-        os.fchmod(tmp_fd, stat.st_mode)
         if os.geteuid() == 0:
             try:
                 os.fchown(tmp_fd, stat.st_uid, stat.st_gid)
@@ -264,6 +303,10 @@ def _atomic_write(path, xml_text_out):
                 pass
         with os.fdopen(tmp_fd, "wb") as fd:
             fd.write(xml_text_out.encode("utf-8"))
+        # Restore the mode AFTER the ownership change and the write:
+        # fchown can clear the setuid and setgid bits, so the mode is
+        # reapplied just before the rename.
+        os.chmod(tmp_path, stat.st_mode)
         os.replace(tmp_path, path)
     except Exception:
         try:

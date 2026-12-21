@@ -12,47 +12,13 @@
     # Do not fail when the option to skip missing files is on
     - not skip_absent_testfiles | bool
 
-- name: "Retrieve the actual test results from {{ item | basename }}"
-  ansible.builtin.set_fact:
-    vt_actual_results: "{{ item | redhatci.ocp.junit2dict }}"
-
-- name: "Compute_ the expectations diff for {{ item | basename }}"
-  ansible.builtin.set_fact:
-    vt_expectation_failed: >-
-      {{ t.expected_results | redhatci.ocp.regex_diff(vt_actual_results,
-      t.mandatory | default(true) | bool) }}
-
-- name: "Ignore_ the failures annotated by the annotate phase for {{ item | basename }}"
-  # Waivers authorized by the annotate phase are honored for non-mandatory
-  # entries in both normal and check mode: in check mode the annotate phase
-  # did not write the report so the failures it authorized are filtered out
-  # here using the names recorded during the annotate phase; in normal mode
-  # the module already wrote the ignored property and regex_diff suppressed
-  # the mismatch, but an expectation explicitly matching an annotated
-  # failing testcase is filtered out the same way. Only failing testcases
-  # annotated by this run are waived (a passing testcase with the same name
-  # is never waived), and expectations without an actual result
-  # (expected-but-absent testcases) always remain fatal.
-  ansible.builtin.set_fact:
-    vt_expectation_failed: >-
-      {{ (vt_expectation_failed
-          | selectattr('actual_result', 'undefined'))
-         + (vt_expectation_failed
-            | selectattr('actual_result', 'defined')
-            | selectattr('actual_result.passed'))
-         + (vt_expectation_failed
-            | selectattr('actual_result', 'defined')
-            | rejectattr('actual_result.passed')
-            | rejectattr('actual_result.testcase', 'in',
-                         vt_annotated_names | default([])))
-         if not t.mandatory | default(true) | bool else vt_expectation_failed }}
-
 - name: "Validate_ all test results are as expected for {{ item | basename }}"
+  # The blocking failures were computed by the annotate phase from the
+  # configuration and the actual results, so the JUnit report is not
+  # re-parsed here: pre-existing ignored properties written by the report
+  # producer never change the validation outcome.
   ansible.builtin.fail:
-    msg: "The following expectations failed: {{ vt_expectation_failed }}"
+    msg: "The following expectations failed: {{ vt_blocking_results.get(item, []) }}"
   when:
-    - vt_expectation_failed | length > 0
-    # Expected-but-absent testcases fail the job even for non-mandatory
-    # entries, as only ignored failed expectations can be tolerated, and
-    # only by the non-mandatory entries.
+    - vt_blocking_results.get(item, []) | length > 0
 ...

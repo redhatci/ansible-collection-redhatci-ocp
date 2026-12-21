@@ -7,10 +7,11 @@
 #
 #      http://www.apache.org/licenses/LICENSE-2.0
 #
-# Unless required by applicable law or in writing, software distributed under
-# the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
-# CONDITIONS OF ANY KIND, either express or implied. See the License for the
-# specific language governing permissions and limitations under the License.
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
+# WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
+# License for the specific language governing permissions and limitations
+# under the License.
 from __future__ import (absolute_import, division, print_function)
 __metaclass__ = type
 
@@ -36,32 +37,23 @@ def test_mismatch_not_ignored_produces_failure():
     ]
 
 
-def test_mismatch_ignored_is_tolerated_when_not_mandatory():
+def test_mismatch_with_preexisting_ignored_property_still_produces_failure():
+    # the tolerance policy is decided by the verify_tests role from the
+    # configuration, so an ignored property pre-existing in the report
+    # never changes the outcome of the diff
     actual = [{"testcase": "test_failing", "passed": False, "ignored": True}]
-    result = regex_diff.FilterModule().filters()["regex_diff"](EXPECTED, actual, False)
+    result = regex_diff.FilterModule().filters()["regex_diff"](EXPECTED, actual)
     assert result == [
+        {
+            "failed_expectation": {"testcase": "test_failing", "passed": True},
+            "actual_result": {
+                "testcase": "test_failing",
+                "passed": False,
+                "ignored": True,
+            },
+        },
         {"expected_testcase_absent": {"testcase": "test_absent", "passed": True}},
     ]
-
-
-def test_mismatch_ignored_fails_when_mandatory():
-    actual = [{"testcase": "test_failing", "passed": False, "ignored": True}]
-    filters = regex_diff.FilterModule().filters()["regex_diff"]
-    for result in (
-        filters(EXPECTED, actual),
-        filters(EXPECTED, actual, True),
-    ):
-        assert result == [
-            {
-                "failed_expectation": {"testcase": "test_failing", "passed": True},
-                "actual_result": {
-                    "testcase": "test_failing",
-                    "passed": False,
-                    "ignored": True,
-                },
-            },
-            {"expected_testcase_absent": {"testcase": "test_absent", "passed": True}},
-        ]
 
 
 def test_expected_absent_still_fails_when_ignored_present():
@@ -149,29 +141,20 @@ def test_anchored_unmatched_failure_does_not_waive_longer_testcase():
     # testcase treats it as expected-but-absent, not as a match
     other = [{"testcase": "test_long", "passed": False, "ignored": True}]
     diff = regex_diff.FilterModule().filters()["regex_diff"](
-        [result[0]["failed_expectation"]], other, False
+        [result[0]["failed_expectation"]], other
     )
     assert diff == [
         {"expected_testcase_absent": {"testcase": "^test$", "passed": True}},
     ]
 
 
-def test_annotated_failure_tolerated_in_both_modes():
-    # the validate task honors run-authorized ignored annotations for
-    # non-mandatory entries in normal mode (the module wrote ignored=true
-    # and regex_diff suppresses the mismatch) ...
-    actual = [{"testcase": "test_failing", "passed": False, "ignored": True}]
-    result = regex_diff.FilterModule().filters()["regex_diff"](
-        [{"testcase": "test_failing", "passed": True}], actual, False
-    )
-    assert result == []
-
-    # ... and a passing testcase with an annotated name is never waived:
-    # a mismatch on a passing testcase stays a failed expectation even
-    # when a testcase with the same name was annotated elsewhere
+def test_annotated_failure_stays_a_mismatch_for_the_role_to_decide():
+    # a passing testcase with an annotated name is never waived by the
+    # name: a mismatch on a passing testcase stays a failed expectation,
+    # and the verify_tests role decides whether it blocks the job
     passing = [{"testcase": "test_failing", "passed": True, "ignored": False}]
     result = regex_diff.FilterModule().filters()["regex_diff"](
-        [{"testcase": "test_failing", "passed": False}], passing, False
+        [{"testcase": "test_failing", "passed": False}], passing
     )
     assert result == [
         {

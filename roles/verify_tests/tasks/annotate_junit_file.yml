@@ -15,41 +15,116 @@
 - name: "Retrieve the actual test results from {{ item | basename }}"
   ansible.builtin.set_fact:
     vt_actual_results: "{{ item | redhatci.ocp.junit2dict }}"
+    vt_file_expected: "{{ vt_expected_by_file.get(item, []) }}"
 
-- name: "Compute_ the expectations diff for {{ item | basename }}"
+- name: "Compute the full expectations diff for {{ item | basename }}"
   ansible.builtin.set_fact:
     vt_expectation_failed: >-
-      {{ t.expected_results | redhatci.ocp.regex_diff(vt_actual_results,
-      t.mandatory | default(true) | bool) }}
+      {{ t.expected_results | redhatci.ocp.regex_diff(vt_actual_results) }}
 
-- name: "Compute_ the failures not matched by any expectation for {{ item | basename }}"
+- name: "Compute the mismatches of the mandatory expectations covering {{ item | basename }}"
+  # A failing testcase matched by a mandatory expectation of any entry
+  # covering this report is never waived, whatever the entry order.
+  ansible.builtin.set_fact:
+    vt_mandatory_mismatches: >-
+      {{ vt_file_expected | selectattr('mandatory') | map(attribute='results')
+         | list | flatten
+         | redhatci.ocp.regex_diff(vt_actual_results)
+         | selectattr('actual_result', 'defined')
+         | map(attribute='actual_result.testcase') | list | unique }}
+
+- name: "Apply the tolerance policy for {{ item | basename }}"
+  # The policy is decided here from the configuration and the actual
+  # results only: a pre-existing ignored property in the report never
+  # changes the outcome. Expected-but-absent testcases always block.
+  # Mismatches of mandatory entries block, and so do the mismatches of a
+  # non-mandatory entry matched by a mandatory expectation. The other
+  # mismatches of a non-mandatory entry are tolerated, including an
+  # expected failure that unexpectedly passes. Tolerated failures are
+  # turned into per-testcase anchored expectations so annotating one
+  # testcase never waives the other testcases matched by the configured
+  # pattern of the entry.
+  ansible.builtin.set_fact:
+    vt_tolerated: >-
+      {%- set out = [] -%}
+      {%- for e in vt_expectation_failed -%}
+      {%- if not t.mandatory | default(true) | bool
+             and e.actual_result is defined
+             and not e.actual_result.passed
+             and e.actual_result.testcase not in vt_mandatory_mismatches -%}
+      {%- set _ = out.append({'failed_expectation': {'testcase':
+      '^' ~ (e.actual_result.testcase | ansible.builtin.regex_escape) ~ '$',
+      'passed': true}, 'actual_result': e.actual_result}) -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {{ out }}
+    vt_entry_blocking: >-
+      {{ (vt_expectation_failed
+          | selectattr('expected_testcase_absent', 'defined') | list)
+         + ((vt_expectation_failed
+             | selectattr('failed_expectation', 'defined')
+             | selectattr('actual_result', 'defined')
+             | selectattr('actual_result.passed') | list)
+            if t.mandatory | default(true) | bool else [])
+         + (vt_expectation_failed
+            | selectattr('actual_result', 'defined')
+            | rejectattr('actual_result.passed')
+            | selectattr('actual_result.testcase', 'in',
+                         vt_mandatory_mismatches) | list) }}
+
+- name: "Compute the failures not matched by any expectation covering {{ item | basename }}"
   ansible.builtin.set_fact:
     vt_unmatched_failures: >-
-      {{ vt_all_expected
-      | redhatci.ocp.regex_unmatched_failures(vt_actual_results) }}
+      {{ vt_file_expected | map(attribute='results') | list | flatten
+         | redhatci.ocp.regex_unmatched_failures(vt_actual_results) }}
 
-- name: "Mark_ tolerated and unmatched failures as ignored in {{ item | basename }}"
+- name: "Backup the original report before annotating it"
+  # Keep the original report next to the annotated one, as <name>.txt, so
+  # a run can be reverted and the two versions compared. An existing
+  # backup is left untouched so it always holds the pre-annotation
+  # content.
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ item }}.txt"
+    remote_src: true
+    force: false
+    mode: preserve
+  when:
+    - vt_tolerated | length > 0 or vt_unmatched_failures | length > 0
+
+- name: "Mark_ the failures tolerated by the non-mandatory entries as ignored in {{ item | basename }}"
   redhatci.ocp.junit_ignore_failures:
     path: "{{ item }}"
-    failures: >-
-      {{ (vt_expectation_failed if not t.mandatory | default(true) | bool
-          else []) + vt_unmatched_failures }}
+    failures: "{{ vt_tolerated }}"
     ticket: "{{ t.ticket | default(omit) }}"
-  register: _vt_ignored
   when:
-    - (not t.mandatory | default(true) | bool
-       and vt_expectation_failed | length > 0)
-      or vt_unmatched_failures | length > 0
+    - not t.mandatory | default(true) | bool
+    - vt_tolerated | length > 0
 
-- name: "Record_ the testcases marked as ignored in {{ item | basename }}"
-  ansible.builtin.set_fact:
-    vt_annotated_names: "{{ vt_annotated_names + (_vt_ignored.annotated | default([])) }}"
+- name: "Mark_ the failures matched by no expectation as ignored in {{ item | basename }}"
+  # Unmatched failures get the ignored property without any ticket so the
+  # tracking ticket of a tolerated failure is never attributed to an
+  # unrelated failure. Since existing waivers are preserved, attaching a
+  # ticket here would permanently assign the wrong ticket.
+  redhatci.ocp.junit_ignore_failures:
+    path: "{{ item }}"
+    failures: "{{ vt_unmatched_failures }}"
   when:
-    - _vt_ignored.annotated is defined
+    - vt_unmatched_failures | length > 0
+
+- name: "Record the failures that block the job for {{ item | basename }}"
+  ansible.builtin.set_fact:
+    vt_blocking_results: >-
+      {{ vt_blocking_results
+         | combine({item: vt_blocking_results.get(item, []) + vt_entry_blocking}) }}
 
 - name: "Display_ the test results tolerated for {{ item | basename }}"
   ansible.builtin.debug:
-    msg: "{{ item | basename }}: the failures of {{ _vt_ignored.annotated }} are tolerated and marked as ignored"
+    msg: >-
+      {{ item | basename }}: the failures of
+      {{ (vt_tolerated | map(attribute='actual_result.testcase') | list)
+         + (vt_unmatched_failures | map(attribute='actual_result.testcase') | list) }}
+      are tolerated and marked as ignored
   when:
-    - _vt_ignored.annotated is defined
+    - vt_tolerated | length > 0 or vt_unmatched_failures | length > 0
 ...

@@ -1,0 +1,371 @@
+---
+
+- name: "Test redhatci.ocp.verify_tests role :: integration scenarios"
+  hosts: localhost
+  vars:
+    vt_reports: []
+  tasks:
+    - name: "Create a temporary log folder"
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: verify_tests_
+      register: _vt_tmp
+
+    - name: "Remember the log folder"
+      ansible.builtin.set_fact:
+        vt_reports: "{{ _vt_tmp.path }}"
+
+    - name: "Generate the JUnit report with tolerated, unmatched and passing testcases"
+      ansible.builtin.copy:
+        dest: "{{ vt_reports }}/report_a.xml"
+        content: |
+          <?xml version="1.0" encoding="UTF-8"?>
+          <testsuites disabled="0" errors="0" failures="3" tests="4" time="0.1">
+              <testsuite disabled="0" errors="0" failures="3" name="suite" skipped="0" tests="4" time="0.1">
+                  <testcase classname="c" name="TestCritical" time="0.01">
+                      <failure message="critical failure" type="failure">boom</failure>
+                  </testcase>
+                  <testcase classname="c" name="TestFlaky" time="0.02">
+                      <failure message="flaky failure" type="failure">flake</failure>
+                  </testcase>
+                  <testcase classname="c" name="TestUnrelated" time="0.03">
+                      <failure message="unrelated failure" type="failure">bang</failure>
+                  </testcase>
+                  <testcase classname="c" name="TestPass" time="0.04"/>
+              </testsuite>
+          </testsuites>
+
+    - name: "Generate the JUnit report with an optional and a mandatory overlap"
+      ansible.builtin.copy:
+        dest: "{{ vt_reports }}/report_b.xml"
+        content: |
+          <?xml version="1.0" encoding="UTF-8"?>
+          <testsuites disabled="0" errors="0" failures="2" tests="3" time="0.1">
+              <testsuite disabled="0" errors="0" failures="2" name="suite" skipped="0" tests="3" time="0.1">
+                  <testcase classname="c" name="TestCritical" time="0.01">
+                      <failure message="critical failure" type="failure">boom</failure>
+                  </testcase>
+                  <testcase classname="c" name="TestOther" time="0.02">
+                      <failure message="other failure" type="failure">bang</failure>
+                  </testcase>
+                  <testcase classname="c" name="TestPass" time="0.03"/>
+              </testsuite>
+          </testsuites>
+
+    - name: "Generate the JUnit report with a pre-existing ignored property"
+      ansible.builtin.copy:
+        dest: "{{ vt_reports }}/report_c.xml"
+        content: |
+          <?xml version="1.0" encoding="UTF-8"?>
+          <testsuites disabled="0" errors="0" failures="2" tests="2" time="0.1">
+              <testsuite disabled="0" errors="0" failures="2" name="suite" skipped="0" tests="2" time="0.1">
+                  <testcase classname="c" name="TestIgnored" time="0.01">
+                      <failure message="producer failure" type="failure">boom</failure>
+                      <properties>
+                          <property name="ignored" value="true"/>
+                      </properties>
+                  </testcase>
+                  <testcase classname="c" name="TestPass" time="0.02"/>
+              </testsuite>
+          </testsuites>
+
+    - name: "Generate the network and storage JUnit reports"
+      ansible.builtin.copy:
+        dest: "{{ vt_reports }}/{{ item.name }}"
+        content: |
+          <?xml version="1.0" encoding="UTF-8"?>
+          <testsuites disabled="0" errors="0" failures="{{ item.failures }}" tests="2" time="0.1">
+              <testsuite disabled="0" errors="0" failures="{{ item.failures }}" name="suite" skipped="0" tests="2" time="0.1">
+                  <testcase classname="c" name="{{ item.first }}" time="0.01">
+                      {% if item.first_failing %}
+                      <failure message="failure" type="failure">boom</failure>
+                      {% endif %}
+                  </testcase>
+                  <testcase classname="c" name="{{ item.second }}" time="0.02">
+                      {% if item.second_failing %}
+                      <failure message="failure" type="failure">boom</failure>
+                      {% endif %}
+                  </testcase>
+              </testsuite>
+          </testsuites>
+      loop:
+        - name: network.xml
+          failures: 1
+          first: TestConnectivity
+          first_failing: false
+          second: TestOtherNet
+          second_failing: true
+        - name: storage.xml
+          failures: 2
+          first: TestStorage
+          first_failing: true
+          second: TestConnectivity
+          second_failing: true
+
+    - name: "Scenario A: multiple tickets on one report, unmatched failures without a ticket"
+      block:
+        - name: "Run the role for report A"
+          ansible.builtin.include_role:
+            name: redhatci.ocp.verify_tests
+          vars:
+            job_logs:
+              path: "{{ vt_reports }}"
+            tests_to_verify:
+              - filename: "report_a.xml"
+                mandatory: false
+                ticket: "TEAM-1"
+                expected_results:
+                  - testcase: 'TestFlaky'
+                    passed: true
+              - filename: "report_a.xml"
+                mandatory: false
+                ticket: "TEAM-2"
+                expected_results:
+                  - testcase: 'TestUnrelated'
+                    passed: true
+
+        - name: "Read back the annotated report A"
+          ansible.builtin.set_fact:
+            vt_a_results: "{{ (vt_reports ~ '/report_a.xml') | redhatci.ocp.junit2dict }}"
+            vt_a_content: "{{ lookup('ansible.builtin.file', vt_reports + '/report_a.xml') }}"
+
+        - name: "Assert the job outcome and the XML properties of report A"
+          ansible.builtin.assert:
+            that:
+              - vt_a_results | selectattr('testcase', 'match', 'TestFlaky') | map(attribute='ignored') | list == [true]
+              - vt_a_results | selectattr('testcase', 'match', 'TestUnrelated') | map(attribute='ignored') | list == [true]
+              - vt_a_results | selectattr('testcase', 'match', 'TestCritical') | map(attribute='ignored') | list == [true]
+              - vt_a_results | selectattr('testcase', 'match', 'TestPass') | map(attribute='ignored') | list == [false]
+              - "'name=\"ticket\" value=\"TEAM-1\"' in (vt_a_content | regex_findall('(?s)name=\"TestFlaky\".*?</testcase>') | join(''))"
+              - "'name=\"ticket\" value=\"TEAM-2\"' in (vt_a_content | regex_findall('(?s)name=\"TestUnrelated\".*?</testcase>') | join(''))"
+              # unmatched failures are annotated without any ticket
+              - "'name=\"ticket\"' not in (vt_a_content | regex_findall('(?s)name=\"TestCritical\".*?</testcase>') | join(''))"
+              # the original report is backed up as <name>.txt
+              - lookup('ansible.builtin.file', vt_reports + '/report_a.xml.txt') is search('name="TestCritical"')
+              - not (lookup('ansible.builtin.file', vt_reports + '/report_a.xml.txt') is search('name="ignored"'))
+
+      rescue:
+        - name: "Scenario A must not fail"
+          ansible.builtin.fail:
+            msg: "scenario A failed: {{ ansible_failed_result.msg | default('') }}"
+
+    - name: "Scenario B: a mandatory expectation takes precedence over an optional one"
+      block:
+        - name: "Run the role for report B with the optional entry first"
+          ansible.builtin.include_role:
+            name: redhatci.ocp.verify_tests
+          vars:
+            job_logs:
+              path: "{{ vt_reports }}"
+            tests_to_verify:
+              - filename: "report_b.xml"
+                mandatory: false
+                ticket: "TEAM-3"
+                expected_results:
+                  - testcase: 'Test.*'
+                    passed: true
+              - filename: "report_b.xml"
+                expected_results:
+                  - testcase: 'TestCritical'
+                    passed: true
+
+        - name: "Scenario B must fail on the mandatory entry"
+          ansible.builtin.fail:
+            msg: "scenario B did not block the job on the mandatory expectation"
+
+      rescue:
+        - name: "Read back the annotated report B"
+          ansible.builtin.set_fact:
+            vt_b_content: "{{ lookup('ansible.builtin.file', vt_reports + '/report_b.xml') }}"
+
+        - name: "Assert the mandatory failure stayed unwaived in report B"
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_result.msg is search('TestCritical')
+              - ((vt_reports + '/report_b.xml') | redhatci.ocp.junit2dict
+                 | selectattr('testcase', 'match', 'TestCritical') | map(attribute='ignored') | list) == [false]
+              - ((vt_reports + '/report_b.xml') | redhatci.ocp.junit2dict
+                 | selectattr('testcase', 'match', 'TestOther') | map(attribute='ignored') | list) == [true]
+              - "'name=\"ticket\" value=\"TEAM-3\"' in (vt_b_content | regex_findall('(?s)name=\"TestOther\".*?</testcase>') | join(''))"
+
+    - name: "Scenario B reversed: same outcome with the mandatory entry first"
+      block:
+        - name: "Run the role for report B with the mandatory entry first"
+          ansible.builtin.include_role:
+            name: redhatci.ocp.verify_tests
+          vars:
+            job_logs:
+              path: "{{ vt_reports }}"
+            tests_to_verify:
+              - filename: "report_b.xml"
+                expected_results:
+                  - testcase: 'TestCritical'
+                    passed: true
+              - filename: "report_b.xml"
+                mandatory: false
+                ticket: "TEAM-3"
+                expected_results:
+                  - testcase: 'Test.*'
+                    passed: true
+
+        - name: "Scenario B reversed must fail on the mandatory entry"
+          ansible.builtin.fail:
+            msg: "scenario B reversed did not block the job on the mandatory expectation"
+
+      rescue:
+        - name: "Assert the mandatory failure stayed unwaived in report B"
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_result.msg is search('TestCritical')
+              - ((vt_reports + '/report_b.xml') | redhatci.ocp.junit2dict
+                 | selectattr('testcase', 'match', 'TestCritical') | map(attribute='ignored') | list) == [false]
+
+    - name: "Scenario C: a pre-existing ignored property does not change the outcome"
+      block:
+        - name: "Run the role for report C with a mandatory expectation on the ignored testcase"
+          ansible.builtin.include_role:
+            name: redhatci.ocp.verify_tests
+          vars:
+            job_logs:
+              path: "{{ vt_reports }}"
+            tests_to_verify:
+              - filename: "report_c.xml"
+                expected_results:
+                  - testcase: 'TestIgnored'
+                    passed: true
+
+        - name: "Scenario C mandatory must fail despite the ignored property"
+          ansible.builtin.fail:
+            msg: "scenario C did not block the job on the ignored mandatory expectation"
+
+      rescue:
+        - name: "Assert the mandatory failure message mentions the testcase"
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_result.msg is search('TestIgnored')
+
+    - name: "Scenario C optional: a non-mandatory entry tolerates the ignored testcase"
+      block:
+        - name: "Run the role for report C with a non-mandatory expectation"
+          ansible.builtin.include_role:
+            name: redhatci.ocp.verify_tests
+          vars:
+            job_logs:
+              path: "{{ vt_reports }}"
+            tests_to_verify:
+              - filename: "report_c.xml"
+                mandatory: false
+                ticket: "TEAM-4"
+                expected_results:
+                  - testcase: 'TestIgnored'
+                    passed: true
+
+        - name: "Assert the existing ignored property is left untouched"
+          ansible.builtin.assert:
+            that:
+              - ((vt_reports + '/report_c.xml') | redhatci.ocp.junit2dict
+                 | selectattr('testcase', 'match', 'TestIgnored') | map(attribute='ignored') | list) == [true]
+
+      rescue:
+        - name: "Scenario C optional must not fail"
+          ansible.builtin.fail:
+            msg: "scenario C optional failed: {{ ansible_failed_result.msg | default('') }}"
+
+    - name: "Scenario D: absent expectations block even for a non-mandatory entry"
+      block:
+        - name: "Run the role for report A with an absent expectation"
+          ansible.builtin.include_role:
+            name: redhatci.ocp.verify_tests
+          vars:
+            job_logs:
+              path: "{{ vt_reports }}"
+            tests_to_verify:
+              - filename: "report_a.xml"
+                mandatory: false
+                expected_results:
+                  - testcase: 'TestGhost'
+                    passed: true
+
+        - name: "Scenario D must fail on the absent expectation"
+          ansible.builtin.fail:
+            msg: "scenario D did not block the job on the absent expectation"
+
+      rescue:
+        - name: "Assert the failure message mentions the absent testcase"
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_result.msg is search('TestGhost')
+
+    - name: "Scenario E: an unexpected pass does not block a non-mandatory entry"
+      block:
+        - name: "Run the role for report A with an expected failure that passes"
+          ansible.builtin.include_role:
+            name: redhatci.ocp.verify_tests
+          vars:
+            job_logs:
+              path: "{{ vt_reports }}"
+            tests_to_verify:
+              - filename: "report_a.xml"
+                mandatory: false
+                expected_results:
+                  - testcase: 'TestPass'
+                    passed: false
+
+        - name: "Assert a passing testcase never carries a waiver record"
+          ansible.builtin.assert:
+            that:
+              - ((vt_reports + '/report_a.xml') | redhatci.ocp.junit2dict
+                 | selectattr('testcase', 'match', 'TestPass') | map(attribute='ignored') | list) == [false]
+
+      rescue:
+        - name: "Scenario E must not fail"
+          ansible.builtin.fail:
+            msg: "scenario E failed: {{ ansible_failed_result.msg | default('') }}"
+
+    - name: "Scenario F: expectations do not leak across overlapping globs"
+      block:
+        - name: "Run the role on the network and storage reports"
+          ansible.builtin.include_role:
+            name: redhatci.ocp.verify_tests
+          vars:
+            job_logs:
+              path: "{{ vt_reports }}"
+            tests_to_verify:
+              - filename: "network.xml"
+                expected_results:
+                  - testcase: 'TestConnectivity'
+                    passed: true
+              - filename: "storage.xml"
+                mandatory: false
+                ticket: "TEAM-5"
+                expected_results:
+                  - testcase: 'TestStorage'
+                    passed: true
+
+        - name: "Read back the annotated storage and network reports"
+          ansible.builtin.set_fact:
+            vt_storage_content: "{{ lookup('ansible.builtin.file', vt_reports + '/storage.xml') }}"
+
+        - name: "Assert the unmatched storage failure is annotated without a ticket"
+          ansible.builtin.assert:
+            that:
+              - ((vt_reports + '/storage.xml') | redhatci.ocp.junit2dict
+                 | selectattr('testcase', 'match', 'TestConnectivity') | map(attribute='ignored') | list) == [true]
+              - ((vt_reports + '/storage.xml') | redhatci.ocp.junit2dict
+                 | selectattr('testcase', 'match', 'TestStorage') | map(attribute='ignored') | list) == [true]
+              - "'name=\"ticket\"' not in (vt_storage_content | regex_findall('(?s)name=\"TestConnectivity\".*?</testcase>') | join(''))"
+              - "'name=\"ticket\" value=\"TEAM-5\"' in (vt_storage_content | regex_findall('(?s)name=\"TestStorage\".*?</testcase>') | join(''))"
+              # the passing network testcase is not annotated
+              - ((vt_reports + '/network.xml') | redhatci.ocp.junit2dict
+                 | selectattr('testcase', 'match', 'TestConnectivity') | map(attribute='ignored') | list) == [false]
+
+      rescue:
+        - name: "Scenario F must not fail"
+          ansible.builtin.fail:
+            msg: "scenario F failed: {{ ansible_failed_result.msg | default('') }}"
+
+    - name: "Remove the temporary log folder"
+      ansible.builtin.file:
+        path: "{{ vt_reports }}"
+        state: absent
+...
