@@ -14,6 +14,11 @@ cc_logging: true
 # "generate" produces a new reference from the cluster (or a must-gather).
 cc_mode: compare
 
+# compare mode: optional path to a kube-compare overrides file (patches for
+# known, accepted deviations from the reference) passed to the tool via
+# -p/--overrides. A leading ~ is expanded. Empty compares without overrides.
+cc_compare_overrides: ""
+
 # kube-compare release to install. "generate" requires v0.13.1 or newer (the -g
 # flag). Set to "latest" to track the newest release.
 cc_version: "v0.13.1"
