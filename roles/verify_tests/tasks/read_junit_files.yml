@@ -1,14 +1,26 @@
 ---
-- name: Loop through the the given JUnit files
-  ansible.builtin.include_tasks: parse_junit_file.yml
-  with_fileglob:
-    - "{{ job_logs.path }}/{{ t.filename }}"
-  register: junit_file
+- name: Loop through the given JUnit files to annotate tolerated failures
+  ansible.builtin.include_tasks: annotate_junit_file.yml
+  loop: "{{ vt_entry_files }}"
+  register: _vt_junit_files_annotate
+  when:
+    - vt_phase == "annotate"
+
+- name: Loop through the given JUnit files to validate the expectations
+  ansible.builtin.include_tasks: validate_junit_file.yml
+  loop: "{{ vt_entry_files }}"
+  register: _vt_junit_files_validate
+  when:
+    - vt_phase == "validate"
 
 - name: "Fail if file does not match any junit file"
   ansible.builtin.fail:
     msg: "{{ t.filename }} does not match any junit file"
   when:
-    - junit_file.skipped is defined
     # Do not fail when the option to skip missing files is on
     - not skip_absent_testfiles | bool
+    - (vt_phase == "annotate" and
+       _vt_junit_files_annotate.skipped | default(false) | bool) or
+      (vt_phase == "validate" and
+       _vt_junit_files_validate.skipped | default(false) | bool)
+...

@@ -6,11 +6,10 @@
 #
 #      http://www.apache.org/licenses/LICENSE-2.0
 #
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
-# WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
-# License for the specific language governing permissions and limitations
-# under the License.
+# Unless required by applicable law or in writing, software distributed under
+# the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
+# CONDITIONS OF ANY KIND, either express or implied. See the License for the
+# specific language governing permissions and limitations under the License.
 
 DOCUMENTATION = r"""
   name: junit2dict
@@ -18,7 +17,7 @@ DOCUMENTATION = r"""
   short_description: transform junit xml to a list of test cases.
   description:
     - This filter plugin transforms a junit xml file to a list of dictionaries
-      with testcase name and its status.
+      with testcase name, its status and whether its failure is ignored.
   positional: _input
   options:
     _input:
@@ -35,11 +34,13 @@ EXAMPLES = r"""
     #   [
     #       {
     #          "testcase": "test1",
-    #          "passed": true
+    #          "passed": true,
+    #          "ignored": false
     #       },
     #       {
     #          "testcase": "test2",
-    #          "passed": false
+    #          "passed": false,
+    #          "ignored": true
     #       }
     #       ...
     #   ]
@@ -49,7 +50,8 @@ EXAMPLES = r"""
 RETURN = r"""
   _value:
     description:
-      - A list of dictionaries with testcase name and its status.
+      - A list of dictionaries with testcase name, its status and whether its
+        failure is ignored.
     type: any
 """
 
@@ -59,6 +61,20 @@ class FilterModule(object):
         return {
             "junit2dict": self.junit2dict,
         }
+
+    @staticmethod
+    def _is_ignored(case):
+        '''Return True when the testcase carries a property named "ignored"
+        with the value "true" (case-insensitive).'''
+        from junitparser import Properties
+
+        properties = case.child(Properties)
+        if properties is None:
+            return False
+        for prop in properties:
+            if prop.name == "ignored" and str(prop.value).lower() == "true":
+                return True
+        return False
 
     def junit2dict(self, junit_filepath):
         from junitparser import JUnitXml
@@ -71,6 +87,10 @@ class FilterModule(object):
                 # This should be fixed later, and 'or case.is_skipped' is to be removed.
                 # Both absent and skipped test case are usually treated as a failure.
                 tests.append(
-                    {"testcase": case.name, "passed": case.is_passed or case.is_skipped}
+                    {
+                        "testcase": case.name,
+                        "passed": case.is_passed or case.is_skipped,
+                        "ignored": self._is_ignored(case),
+                    }
                 )
         return tests

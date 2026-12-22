@@ -2,24 +2,23 @@
 - name: "Verify the presence of file in the log folder"
   ansible.builtin.stat:
     path: "{{ item }}"
-  register: junit_file
+  register: _vt_junit_file
 
 - name: "Test_ if the file is present in the log folder"
   ansible.builtin.fail:
     msg: "Could not verify test results: {{ item | basename }} is not present"
   when:
-    - not junit_file.stat.exists
+    - not _vt_junit_file.stat.exists
     # Do not fail when the option to skip missing files is on
     - not skip_absent_testfiles | bool
 
-- name: "Retrieve the actual test results from {{ item | basename }}"
-  ansible.builtin.set_fact:
-    actual_results: "{{ item | redhatci.ocp.junit2dict }}"
-
 - name: "Validate_ all test results are as expected for {{ item | basename }}"
-  vars:
-    expectation_failed: "{{ t.expected_results | redhatci.ocp.regex_diff(actual_results) }}"
+  # The blocking failures were computed by the annotate phase from the
+  # configuration and the actual results, so the JUnit report is not
+  # re-parsed here: pre-existing ignored properties written by the report
+  # producer never change the validation outcome.
   ansible.builtin.fail:
-    msg: "The following expectations failed: {{ expectation_failed }}"
-  when: expectation_failed | length > 0
+    msg: "The following expectations failed: {{ vt_blocking_results.get(item, []) }}"
+  when:
+    - vt_blocking_results.get(item, []) | length > 0
 ...

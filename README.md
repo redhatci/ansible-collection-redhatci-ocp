@@ -166,6 +166,7 @@ Name | Type | Description
 [redhatci.ocp.find_available_port]() | Module | A module to find an available port in a given range
 [redhatci.ocp.get_compatible_rhocp_repo]() | Module | A module to find the latest available version of the RHOCP repository
 [redhatci.ocp.junit2dict]() | Filter | Transforms a JUnit into a dictionary
+[redhatci.ocp.junit_ignore_failures](https://github.com/redhatci/ansible-collection-redhatci-ocp/blob/main/plugins/modules/junit_ignore_failures.py) | Module | A module to mark failing JUnit testcases as ignored
 [redhatci.ocp.junit2obj]() | Filter | Transforms a JUnit XML into a corresponding JSON text
 [redhatci.ocp.nmcli]() | Module | A modified module to manage networking based on [community.general.nmcli](https://github.com/ansible-collections/community.general)
 [redhatci.ocp.ocp_compatibility]() | Filter | Parse the deprecated and to-be-deprecated API after the workload installation

@@ -5,9 +5,49 @@
       - junitparser
   become: true
 
-- name: Loop over mandatory test results
+- name: "Map each report file to the expectations covering it"
+  # The expectations are scoped per resolved report path so overlapping
+  # globs (network.xml vs storage.xml) do not leak into each other: a
+  # failing testcase annotated as unmatched is one matched by no
+  # expectation of any entry resolving to that exact report file.
+  ansible.builtin.set_fact:
+    vt_expected_by_file: >-
+      {%- set mapping = {} -%}
+      {%- for e in tests_to_verify | selectattr('expected_results', 'defined') -%}
+      {%- for f in lookup('fileglob', job_logs.path ~ '/' ~ e.filename, wantlist=true) -%}
+      {%- set entry = {'mandatory': e.mandatory | default(true) | bool, 'results': e.expected_results} -%}
+      {%- set _ = mapping.update({f: mapping.get(f, []) + [entry]}) -%}
+      {%- endfor -%}
+      {%- endfor -%}
+      {{ mapping }}
+    vt_files_by_entry: >-
+      {%- set out = [] -%}
+      {%- for e in tests_to_verify -%}
+      {%- set _ = out.append(lookup('fileglob', job_logs.path ~ '/' ~ e.filename, wantlist=true)) -%}
+      {%- endfor -%}
+      {{ out }}
+    vt_blocking_results: {}
+
+- name: Annotate the failures tolerated by the non-mandatory entries
   ansible.builtin.include_tasks: read_junit_files.yml
   loop: "{{ tests_to_verify }}"
   loop_control:
     loop_var: t
+    extended: true
+  vars:
+    vt_phase: annotate
+    # Each entry's report paths were resolved once above, before any
+    # annotation ran: re-expanding the glob here would also pick up the
+    # <name>.txt backups created earlier in this phase.
+    vt_entry_files: "{{ vt_files_by_entry[ansible_loop.index0] }}"
+
+- name: Validate the expectations of all the entries
+  ansible.builtin.include_tasks: read_junit_files.yml
+  loop: "{{ tests_to_verify }}"
+  loop_control:
+    loop_var: t
+    extended: true
+  vars:
+    vt_phase: validate
+    vt_entry_files: "{{ vt_files_by_entry[ansible_loop.index0] }}"
 ...
