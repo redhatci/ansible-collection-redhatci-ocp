@@ -1,6 +1,4 @@
-#!/bin/bash
-set -e
-set -x
+#!/bin/bash -eux
 
 echo ">>> Quick gathering object info in the Namespace of test"
 "$OC_PATH" get all -n storage-tester -o wide | grep rox
