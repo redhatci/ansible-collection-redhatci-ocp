@@ -32,6 +32,9 @@
     healthcheck_timeout: 5s
     healthcheck_retries: 5
   register: _ss_container_info
+  become: true
+  become_user: "{{ ss_user }}"
+  no_log: true
 
 - name: Wait for S3 server to be ready
   ansible.builtin.uri:
@@ -48,6 +51,8 @@
     command: "mc alias set myminio http://localhost:9000 {{ ss_username }} {{ ss_password }}"
   changed_when: false
   no_log: true
+  become: true
+  become_user: "{{ ss_user }}"
   when: ss_buckets | length > 0
 
 - name: Create buckets
@@ -71,7 +76,7 @@
 
     - name: Create systemd units
       containers.podman.podman_generate_systemd:
-        name: "{{ _ss_container_info.container.Id }}"
+        name: "{{ ss_container_name }}"
         dest: "{{ ss_user_home }}/.config/systemd/user"
         force: true
         no_header: true

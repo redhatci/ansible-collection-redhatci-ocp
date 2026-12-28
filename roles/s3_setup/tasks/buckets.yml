@@ -5,3 +5,5 @@
     command: "mc mb --ignore-existing myminio/{{ bucket }}"
   register: _ss_bucket_result
   changed_when: "'created' in (_ss_bucket_result.stdout | default(''))"
+  become: true
+  become_user: "{{ ss_user }}"
