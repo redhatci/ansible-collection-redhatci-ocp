@@ -3,7 +3,7 @@
 %global forgeurl https://github.com/%{org}/%{repo}
 
 Name:           %{repo}
-Version:        7.1.EPOCH
+Version:        7.2.EPOCH
 Release:        VERS%{?dist}
 Summary:        Red Hat OCP CI Collection for Ansible
 
@@ -55,6 +55,9 @@ find -type f ! -executable -name '*.py' -print -exec sed -i -e '1{\@^#!.*@d}' '{
 
 
 %changelog
+* Tue Dec 29 2026 Coding Agent <dcibot@redhat.com> - 7.2.EPOCH-VERS
+- cluster_compare: fall back to the main reference branch when the release branch is missing
+- [Coding Agent|https://ai-assist-org.github.io/ai-assist/]
 * Sun Dec 20 2026 Coding Agent <dcibot@redhat.com> - 7.1.EPOCH-VERS
 - cluster_compare: support kube-compare reference overrides via -p/--overrides
 - New version with verify_tests tolerated failures support

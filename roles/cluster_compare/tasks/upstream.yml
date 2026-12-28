@@ -1,30 +1,148 @@
 ---
-- name: Set Core reference URL for OCP-{{ cc_ocp_version }}
+- name: Set Core reference repository and path
   ansible.builtin.set_fact:
-    cc_reference:
-      "https://raw.githubusercontent.com/openshift-kni/telco-reference/refs/heads/release-{{ cc_ocp_version }}/\
-      telco-core/configuration/reference-crs-kube-compare/metadata.yaml"
+    cc_ref_repo: "https://raw.githubusercontent.com/openshift-kni/telco-reference"
+    cc_ref_path: "telco-core/configuration/reference-crs-kube-compare/metadata.yaml"
   when:
     - cc_infra_type == "core"
 
 # RAN metadata moved to telco-reference in 4.19. 4.16-4.18 remain in cnf-features-deploy.
-- name: Set RAN reference URL from telco-reference for OCP-{{ cc_ocp_version }}
+- name: Set RAN reference repository and path from telco-reference
   ansible.builtin.set_fact:
-    cc_reference:
-      "https://raw.githubusercontent.com/openshift-kni/telco-reference/refs/heads/release-{{ cc_ocp_version }}/\
-      telco-ran/configuration/kube-compare-reference/metadata.yaml"
+    cc_ref_repo: "https://raw.githubusercontent.com/openshift-kni/telco-reference"
+    cc_ref_path: "telco-ran/configuration/kube-compare-reference/metadata.yaml"
   when:
     - cc_infra_type == "ran"
     - cc_ocp_version is version("4.19", ">=")
 
-- name: Set RAN reference URL from cnf-features-deploy for OCP-{{ cc_ocp_version }}
+- name: Set RAN reference repository and path from cnf-features-deploy
   ansible.builtin.set_fact:
-    cc_reference:
-      "https://raw.githubusercontent.com/openshift-kni/cnf-features-deploy/refs/heads/release-{{ cc_ocp_version }}/\
-      ztp/kube-compare-reference/metadata.yaml"
+    cc_ref_repo: "https://raw.githubusercontent.com/openshift-kni/cnf-features-deploy"
+    cc_ref_path: "ztp/kube-compare-reference/metadata.yaml"
   when:
     - cc_infra_type == "ran"
     - cc_ocp_version is version("4.19", "<")
+
+- name: Set the reference branch for OCP-{{ cc_ocp_version }}
+  ansible.builtin.set_fact:
+    cc_ref_branch: "release-{{ cc_ocp_version }}"
+
+- name: Assemble the reference URL
+  ansible.builtin.set_fact:
+    cc_reference: "{{ cc_ref_repo }}/refs/heads/{{ cc_ref_branch }}/{{ cc_ref_path }}"
+
+# Pre-flight the reference with an HTTP HEAD request so a missing branch (for
+# example an OCP version whose release branch does not exist yet) falls back to
+# main or fails fast instead of burning the compare retries on a 404.
+- name: Check that the reference is reachable on the release branch
+  ansible.builtin.uri:
+    url: "{{ cc_reference }}"
+    method: HEAD
+    status_code:
+      - 200
+      - 404
+      - 500
+      - 502
+      - 503
+      - 504
+    timeout: 30
+  register: _cc_ref_head_primary
+  changed_when: false
+  failed_when: false
+  retries: 3
+  delay: 10
+  # ansible.builtin.uri reports status -1 on connection errors and timeouts,
+  # so the status is always defined: gate the retries on a real HTTP response
+  # (status >= 0), not on the mere existence of the status field.
+  until: _cc_ref_head_primary.status is defined and _cc_ref_head_primary.status | int >= 0
+  ignore_errors: true
+
+- name: Ensure the reference is reachable on the release branch
+  ansible.builtin.fail:
+    msg: >-
+      Unable to check the cluster-compare reference at '{{ cc_reference }}':
+      {{ _cc_ref_head_primary.msg | default('the request failed') }}.
+      Check the network connectivity and retry. The role does not fall back to
+      the main branch when the release branch cannot be reached, to avoid
+      silently comparing a released OCP version against the wrong reference.
+  when: _cc_ref_head_primary.status is not defined or _cc_ref_head_primary.status | int < 0
+
+- name: Fail fast on an unexpected HTTP status from the release branch check
+  ansible.builtin.fail:
+    msg: >-
+      The pre-flight check of the cluster-compare reference at
+      '{{ cc_reference }}' returned HTTP {{ _cc_ref_head_primary.status }},
+      which is neither a success nor a missing-branch status. The role does
+      not fall back to the main branch on unexpected statuses such as
+      rate-limiting to avoid silently comparing a released OCP version
+      against the wrong reference.
+  when: _cc_ref_head_primary.status | int not in [200, 404, 500, 502, 503, 504]
+
+- name: Fall back to the main reference branch
+  when: _cc_ref_head_primary.status | int in [404, 500, 502, 503, 504]
+  block:
+    - name: Switch the reference branch to main
+      ansible.builtin.set_fact:
+        cc_ref_branch: main
+        cc_reference: "{{ cc_ref_repo }}/refs/heads/main/{{ cc_ref_path }}"
+
+    - name: Check that the reference is reachable on the main branch
+      ansible.builtin.uri:
+        url: "{{ cc_reference }}"
+        method: HEAD
+        status_code:
+          - 200
+          - 404
+          - 500
+          - 502
+          - 503
+          - 504
+        timeout: 30
+      register: _cc_ref_head_fallback
+      changed_when: false
+      failed_when: false
+      retries: 3
+      delay: 10
+      until: _cc_ref_head_fallback.status is defined and _cc_ref_head_fallback.status | int >= 0
+
+    - name: Ensure the reference is reachable on the main branch
+      ansible.builtin.fail:
+        msg: >-
+          Unable to check the cluster-compare reference at '{{ cc_reference }}':
+          {{ _cc_ref_head_fallback.msg | default('the request failed') }}.
+          Check the network connectivity and retry.
+      when: _cc_ref_head_fallback.status is not defined or _cc_ref_head_fallback.status | int < 0
+
+    - name: Fail fast on an unexpected HTTP status from the main branch check
+      ansible.builtin.fail:
+        msg: >-
+          The pre-flight check of the cluster-compare reference at
+          '{{ cc_reference }}' (main branch) returned HTTP
+          {{ _cc_ref_head_fallback.status }}, which is neither a success nor
+          a missing-reference status. Check the reference repository and
+          retry.
+      when: _cc_ref_head_fallback.status | int not in [200, 404, 500, 502, 503, 504]
+
+    - name: Warn about the fallback to the main reference branch
+      ansible.builtin.debug:
+        msg: >-
+          The cluster-compare reference for OCP-{{ cc_ocp_version }} is not
+          available on branch release-{{ cc_ocp_version }} (HTTP
+          {{ _cc_ref_head_primary.status }}). Falling back to the main branch
+          of the reference repository.
+      when: _cc_ref_head_fallback.status | int == 200
+
+    - name: Ensure the reference exists on at least one branch
+      ansible.builtin.fail:
+        msg: >-
+          The cluster-compare reference for OCP-{{ cc_ocp_version }} is
+          missing on both branches. Branch release-{{ cc_ocp_version }}
+          returned HTTP {{ _cc_ref_head_primary.status }} for
+          '{{ cc_ref_repo }}/refs/heads/release-{{ cc_ocp_version }}/{{ cc_ref_path }}'
+          and branch main returned HTTP {{ _cc_ref_head_fallback.status }}
+          for '{{ cc_reference }}'. Fix the reference location or wait for the
+          reference to be published upstream.
+      when: _cc_ref_head_fallback.status | int in [404, 500, 502, 503, 504]
 
 - name: Validate the optional compare overrides file
   when: cc_compare_overrides | default('') | length > 0
