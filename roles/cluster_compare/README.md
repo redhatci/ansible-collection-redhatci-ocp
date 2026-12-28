@@ -10,7 +10,7 @@ Features
   - Executes the kube-compare tool for detailed cluster configuration analysis.
   - Picks the reference branch automatically: the reference is pre-flighted with an
     HTTP HEAD request and, when the `release-<OCP version>` branch is unavailable
-    (HTTP 404 or 5xx, for example for a not-yet-released OCP version), the role
+    (HTTP 404, 500, 502, 503 or 504, for example for a not-yet-released OCP version), the role
     transparently falls back to the `main` branch with a warning. If the reference
     is missing on both branches, the role fails immediately with a descriptive
     error instead of exhausting the compare retries.

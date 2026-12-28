@@ -55,6 +55,7 @@
   # so the status is always defined: gate the retries on a real HTTP response
   # (status >= 0), not on the mere existence of the status field.
   until: _cc_ref_head_primary.status is defined and _cc_ref_head_primary.status | int >= 0
+  ignore_errors: true
 
 - name: Ensure the reference is reachable on the release branch
   ansible.builtin.fail:
