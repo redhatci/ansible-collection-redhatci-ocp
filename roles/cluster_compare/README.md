@@ -8,6 +8,12 @@ Features
 
   - Clones or pulls reference metadata and templates from containers or Git repositories.
   - Executes the kube-compare tool for detailed cluster configuration analysis.
+  - Picks the reference branch automatically: the reference is pre-flighted with an
+    HTTP HEAD request and, when the `release-<OCP version>` branch is unavailable
+    (HTTP 404 or 5xx, for example for a not-yet-released OCP version), the role
+    transparently falls back to the `main` branch with a warning. If the reference
+    is missing on both branches, the role fails immediately with a descriptive
+    error instead of exhausting the compare retries.
   - Supports both container-based and source-based workflows.
   - Can also **generate** a new reference (`metadata.yaml` + per-Kind CRs) from a
     running cluster or a must-gather, using the kube-compare `-g` flag
