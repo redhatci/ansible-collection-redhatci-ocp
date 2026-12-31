@@ -1,0 +1,4 @@
+- name: Debug
+  ansible.builtin.debug:
+    msg: "kvirt vendor role exists"
+    verbosity: 1

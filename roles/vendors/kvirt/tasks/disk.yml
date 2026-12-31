@@ -1,0 +1,40 @@
+---
+#
+# Boots an OpenShift Virtualization (kubevirt) VM from its local disk
+# through the Redfish emulator, ejecting any mounted Virtual Media first.
+# Each VM is addressed by its unique resource_id (kvm_uuid).
+#
+- name: Power off the VM before reconfiguring boot
+  ansible.builtin.import_tasks:
+    file: "./power_off.yml"
+
+- name: Kvirt Eject Virtual Media (if any) {{ target_host }}
+  community.general.redfish_command:
+    category: Manager
+    command: VirtualMediaEject
+    baseuri: "{{ bmc_address }}"
+    username: "{{ bmc_user }}"
+    password: "{{ bmc_password }}"
+    virtual_media:
+      image_url: "{{ boot_iso_url }}"
+    resource_id: "{{ resource_id }}"
+  failed_when: false
+
+- name: Kvirt Set OneTimeBoot Hdd {{ target_host }}
+  community.general.redfish_command:
+    category: Systems
+    command: SetOneTimeBoot
+    bootdevice: Hdd
+    baseuri: "{{ bmc_address }}"
+    username: "{{ bmc_user }}"
+    password: "{{ bmc_password }}"
+    resource_id: "{{ resource_id }}"
+
+- name: Kvirt Power on VM {{ target_host }}
+  community.general.redfish_command:
+    category: Systems
+    command: PowerOn
+    baseuri: "{{ bmc_address }}"
+    username: "{{ bmc_user }}"
+    password: "{{ bmc_password }}"
+    resource_id: "{{ resource_id }}"
