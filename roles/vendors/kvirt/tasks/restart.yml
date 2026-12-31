@@ -1,0 +1,13 @@
+---
+#
+# Force-restart an OpenShift Virtualization (kubevirt) VM through the
+# Redfish emulator. Each VM is addressed by its unique resource_id (kvm_uuid).
+#
+- name: Kvirt Restart VM {{ target_host }}
+  community.general.redfish_command:
+    category: Systems
+    command: PowerForceRestart
+    baseuri: "{{ bmc_address }}"
+    username: "{{ bmc_user }}"
+    password: "{{ bmc_password }}"
+    resource_id: "{{ resource_id }}"

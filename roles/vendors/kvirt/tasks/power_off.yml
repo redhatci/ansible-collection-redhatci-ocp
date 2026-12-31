@@ -1,0 +1,33 @@
+---
+- name: Kvirt Power Off VM {{ target_host }}
+  community.general.redfish_command:
+    category: Systems
+    command: PowerGracefulShutdown
+    baseuri: "{{ bmc_address }}"
+    username: "{{ bmc_user }}"
+    password: "{{ bmc_password }}"
+    resource_id: "{{ resource_id }}"
+
+- name: Wait for shutdown
+  block:
+    - name: Wait for VM to power off {{ target_host }}
+      community.general.redfish_info:
+        category: Systems
+        baseuri: "{{ bmc_address }}"
+        username: "{{ bmc_user }}"
+        password: "{{ bmc_password }}"
+      register: system_inventory
+      until: (system_inventory | json_query(filter_str) | length) == 0
+      retries: 10
+      delay: 30
+      vars:
+        filter_str: "redfish_facts.system.entries[] | [?PowerState == 'On']"
+  rescue:
+    - name: Kvirt Force Power Off VM {{ target_host }}
+      community.general.redfish_command:
+        category: Systems
+        command: PowerForceOff
+        baseuri: "{{ bmc_address }}"
+        username: "{{ bmc_user }}"
+        password: "{{ bmc_password }}"
+        resource_id: "{{ resource_id }}"
